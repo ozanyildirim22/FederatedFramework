@@ -717,6 +717,57 @@ def _eta(snap) -> Optional[float]:
     return per_round * remaining
 
 
+#: Short names of strategy parameters in the run card (others are shown as they are).
+PARAM_SHORT = {"beta": "β", "lambda0": "λ₀", "lambda_u": "λᵤ", "sup_steps": "τ", "unsup_steps": "τ′",
+               "sup_epochs": "τ (epochs)", "unsup_epochs": "τ′ (epochs)", "tau": "τ", "mu": "μ"}
+
+
+def _run_card(r: Dict[str, Any]) -> str:
+    """Hover card of a queue chip: the run's settings and progress."""
+    cfg, hist = r["cfg"], r["history"]
+    d, s, sv = cfg.data, cfg.strategy, cfg.server
+
+    def fmt(v):
+        return f"{v:g}" if isinstance(v, float) else html.escape(str(v))
+
+    params = " · ".join(f"{PARAM_SHORT.get(k, html.escape(k))} {fmt(v)}" for k, v in (s.params or {}).items()
+                        if v is not None and v != "")
+    fast = d.augment_device == "gpu" or s.precision != "fp32"
+    rows = [("Run", html.escape(r["name"])),
+            ("Folder", html.escape(Path(r["out_dir"]).name) if r.get("out_dir") else "—"),
+            ("Data", f"{html.escape(d.dataset)} · {100 * d.labeled_ratio:g}% labeled · α {d.alpha:g}"),
+            ("Clients", f"{sv.num_clients} · {sv.client_fraction:g} per round"),
+            ("Model", f"{html.escape(cfg.model.name)} ({html.escape(cfg.model.norm)})"),
+            ("Training", f"lr {s.lr:g} · batch {d.batch_size} · seed {cfg.seed}"
+                         + (" · ⚡ Fast GPU" if fast else ""))]
+    if params:
+        rows.append(("Params", params))
+    done = len(hist)
+    rows.append(("Rounds", f"{done}/{sv.rounds} · evaluated every {sv.eval_every}"))
+    evals = [h for h in hist if "test_acc" in h and h["test_acc"] == h["test_acc"]]
+    if evals:
+        best = max(evals, key=lambda h: h["test_acc"])
+        last = evals[-1]
+        window = [h["test_acc"] for h in evals if h["round"] > last["round"] - 50]
+        rows.append(("Accuracy", f"last {100 * last['test_acc']:.1f}% (round {int(last['round'])}) · "
+                                 f"best {100 * best['test_acc']:.1f}% (round {int(best['round'])}) · "
+                                 f"avg last 50 rounds {100 * float(np.mean(window)):.1f}%"))
+    pl = [h for h in hist[-1:] if "train_mask_rate" in h and h["train_mask_rate"] == h["train_mask_rate"]]
+    if pl:
+        acc = pl[0].get("train_pl_acc")
+        rows.append(("Pseudo-labels", f"mask {100 * pl[0]['train_mask_rate']:.0f}%"
+                     + (f" · accuracy {100 * acc:.0f}%" if acc is not None and acc == acc else "")))
+    times = [h.get("time_s", 0) for h in hist[-10:]]
+    if times and r["status"] == "running":
+        per = float(np.mean(times))
+        rows.append(("Speed", f"{per:.1f} s/round · this run ends in about {_fmt_secs(per * (sv.rounds - done))}"))
+    elif r.get("started") and r.get("ended"):
+        rows.append(("Time", _fmt_secs(r["ended"] - r["started"])))
+    if r.get("error"):
+        rows.append(("Error", html.escape(str(r["error"]).strip().splitlines()[-1])[:160]))
+    return ('<span class="qcard">' + "".join(f"<span><b>{k}</b>{v}</span>" for k, v in rows) + "</span>")
+
+
 def render_status(snap) -> str:
     state = snap["state"]
     plan, cur = snap["plan"], snap["current"]
@@ -763,9 +814,9 @@ def render_status(snap) -> str:
     chips = ""
     if 1 < len(active) and snap["kind"] == "experiment":     # the grid tab has its own table
         chips = '<div class="queue">' + "".join(
-            f'<span class="qchip q-{r["status"]}">{STATUS_ICON.get(r["status"], "")} '
+            f'<span class="qchip q-{r["status"]}" tabindex="0">{STATUS_ICON.get(r["status"], "")} '
             f'{html.escape(algo_label(r["cfg"].strategy.name))}'
-            + (f' · {100 * r["best"]:.1f}%' if r["best"] is not None else "") + "</span>"
+            + (f' · {100 * r["best"]:.1f}%' if r["best"] is not None else "") + _run_card(r) + "</span>"
             for r in active) + "</div>"
     return (f'<div class="status status-{state}"><div class="status-head">{head}</div>'
             f'<div class="bar"><div style="width:{pct:.1f}%"></div></div>'
@@ -1637,7 +1688,15 @@ footer { display:none !important; }
 .status-foot { font-size:12.5px; opacity:.75; }
 .queue { display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; }
 .qchip { font-size:12px; font-weight:600; padding:4px 10px; border-radius:999px;
-  border:1px solid var(--border-color-primary); }
+  border:1px solid var(--border-color-primary); position:relative; cursor:default; }
+/* run details when the pointer is on a chip (or it has keyboard focus) */
+.qcard { display:none; position:absolute; top:calc(100% + 6px); left:0; z-index:50; min-width:340px;
+  max-width:460px; padding:10px 12px; border-radius:12px; border:1px solid var(--border-color-primary);
+  background:var(--background-fill-primary); color:var(--body-text-color); font-weight:400;
+  font-size:12px; line-height:1.45; box-shadow:0 10px 30px rgba(15,23,42,.18); white-space:normal; }
+.qcard > span { display:grid; grid-template-columns:96px 1fr; gap:8px; }
+.qcard b { opacity:.6; font-weight:600; }
+.qchip:hover .qcard, .qchip:focus .qcard { display:block; }
 .q-running { border-color:var(--ss-a); color:var(--ss-a); background:rgba(99,102,241,.08); }
 .q-done { border-color:var(--ss-ok); color:#059669; background:rgba(16,185,129,.08); }
 .q-error { border-color:var(--ss-err); color:var(--ss-err); }

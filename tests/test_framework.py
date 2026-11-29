@@ -123,6 +123,30 @@ def test_gui_moving_average_curves():
     assert gui._pale("#000000", 0.4) == "#999999"
 
 
+def test_gui_status_chips_have_run_cards():
+    pytest.importorskip("gradio")
+    from ssfl import gui
+    cfg = gui.load_preset("cifar10_fedlabel_test1.yaml")
+    cfg.data.augment_device = "gpu"
+    hist = [{"round": r, "test_acc": 0.1 + r / 100, "train_mask_rate": 0.9, "train_pl_acc": 0.8, "time_s": 2.0}
+            for r in range(1, 11)]
+    plan = [{"name": "cifar10_a0p1_b050_fedlabel", "cfg": cfg, "status": "running", "history": hist,
+             "best": 0.2, "out_dir": "/runs/cifar10_a0p1_b050_fedlabel_20261129-094407", "started": 1.0},
+            {"name": "cifar10_a0p1_b050_fedavg", "cfg": gui.load_preset("cifar10_fedlabel_test1.yaml"),
+             "status": "queued", "history": [], "best": None}]
+    plan[1]["cfg"].strategy.name = "fedavg"
+    snap = {"state": "running", "plan": plan, "current": 0, "kind": "experiment", "message": "Training",
+            "started": 1.0, "parallel": 2}
+    page = gui.render_status(snap)
+    assert page.count('class="qcard"') == 2
+    card = gui._run_card(plan[0])
+    for text in ("cifar10_a0p1_b050_fedlabel_20261129-094407", "α 0.1", "20% labeled", "β 0.95", "τ 15",
+                 "10/800", "best 20.0% (round 10)", "last 20.0% (round 10)", "mask 90%", "accuracy 80%",
+                 "2.0 s/round", "Fast GPU"):
+        assert text in card, text
+    assert "Accuracy" not in gui._run_card(plan[1])          # nothing evaluated yet
+
+
 # ------------------------------------------------------------ new algorithms
 @pytest.mark.parametrize("strategy", ["fedavg", "fedprox", "fedmatch", "fedtrinet"])
 def test_baselines_and_ssfl_algorithms_run(tmp_path, strategy):
