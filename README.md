@@ -25,7 +25,7 @@ ssfl/
 ├── server/              # ── Tier 3: Server-Side Aggregation Module
 │   ├── server.py        #   client selection (fraction C), broadcast, aggregation, evaluation
 │   └── aggregators.py   #   fedavg, fedavgm, fedadam, fedmedian
-├── models.py            # simple_cnn, resnet18, resnet34 (BatchNorm or GroupNorm)
+├── models.py            # simple_cnn, resnet18, resnet34 (BatchNorm or GroupNorm); *_imagenet stems
 ├── experiment.py        # wires everything + logging (metrics.csv, summary.json, model)
 └── grid.py              # runs a whole grid of experiments from one YAML (resumable)
 ```
@@ -225,6 +225,12 @@ random 90° rotations, the weak view adds light H&E stain jitter and the strong 
 and Equalize. Every other preset uses `data.aug_policy=standard` (unchanged). Every evaluation reports Top-1 accuracy and macro-averaged precision, recall and F1
 (`test_precision`, `test_recall`, `test_f1`); the Results tab's thesis table also gives the relative
 ratio method / FedAvg (ADD Eq. 7).
+
+The ResNets are **CIFAR-style** (3×3 first convolution, stride 1, no max-pool), so the first stage
+works on the full 32×32 (or 28×28) image. `resnet18_imagenet` / `resnet34_imagenet` (or
+`model.params.stem: imagenet`) use torchvision's ImageNet stem instead (7×7 convolution with stride 2,
+then a 3×3 max-pool with stride 2): the image is 8×8 (7×7 for MedMNIST) after the stem, as in papers
+that use `torchvision.models.resnet18/34` unchanged. Expect lower accuracy on small images with it.
 
 All three download automatically into `data.root` the first time they are used.
 

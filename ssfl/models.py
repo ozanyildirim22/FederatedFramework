@@ -62,16 +62,37 @@ class BasicBlock(nn.Module):
         return F.relu(out + self.shortcut(x))
 
 
+#: ResNet stems (``model.params.stem``):
+#: * ``cifar``    - 3x3 conv, stride 1, no max-pool: a 32x32 image stays 32x32 for the first stage
+#:                  (the common choice for CIFAR / MedMNIST; the framework's default);
+#: * ``imagenet`` - 7x7 conv, stride 2, then 3x3 max-pool, stride 2 (torchvision's ResNet, made for
+#:                  224px images): a 32x32 image is 8x8 after the stem (28x28 -> 7x7), so the
+#:                  network sees far less detail and usually reaches a lower accuracy on small images.
+RESNET_STEMS = ("cifar", "imagenet")
+
+
 class _CifarResNet(nn.Module):
-    """CIFAR-style ResNet (3x3 stem, no max-pool) built from BasicBlocks -
-    works for 28px and 32px inputs. ``blocks`` is the number of blocks per stage."""
+    """ResNet built from BasicBlocks with a CIFAR-style stem (3x3, no max-pool; works for 28px
+    and 32px inputs) or, with ``stem="imagenet"``, torchvision's ImageNet stem (7x7 stride 2 +
+    max-pool). ``blocks`` is the number of blocks per stage."""
 
     blocks = (2, 2, 2, 2)
+    default_stem = "cifar"
 
-    def __init__(self, num_classes: int, in_channels: int = 3, norm: str = "gn", width: int = 64):
+    def __init__(self, num_classes: int, in_channels: int = 3, norm: str = "gn", width: int = 64,
+                 stem: str = None):
         super().__init__()
-        self.stem = nn.Sequential(nn.Conv2d(in_channels, width, 3, 1, 1, bias=False),
-                                  make_norm(norm, width), nn.ReLU(inplace=True))
+        stem = stem or self.default_stem
+        if stem == "cifar":
+            self.stem = nn.Sequential(nn.Conv2d(in_channels, width, 3, 1, 1, bias=False),
+                                      make_norm(norm, width), nn.ReLU(inplace=True))
+        elif stem == "imagenet":
+            self.stem = nn.Sequential(nn.Conv2d(in_channels, width, 7, 2, 3, bias=False),
+                                      make_norm(norm, width), nn.ReLU(inplace=True),
+                                      nn.MaxPool2d(3, 2, 1))
+        else:
+            raise ValueError(f"Unknown ResNet stem '{stem}' ({' | '.join(RESNET_STEMS)})")
+        self.stem_type = stem
         layers, cin = [], width
         for n_blocks, (mult, stride) in zip(self.blocks, [(1, 1), (2, 2), (4, 2), (8, 2)]):
             cout = width * mult
@@ -104,6 +125,22 @@ class ResNet34(_CifarResNet):
     """CIFAR-style ResNet-34: 3-4-6-3 blocks (FedLabel's CIFAR-10 model)."""
 
     blocks = (3, 4, 6, 3)
+
+
+@MODELS.register("resnet18_imagenet")
+class ResNet18ImageNet(ResNet18):
+    """ResNet-18 with torchvision's ImageNet stem (7x7 stride 2 + max-pool): 32x32 -> 8x8 after
+    the stem. For comparing with papers that used ``torchvision.models.resnet18`` unchanged."""
+
+    default_stem = "imagenet"
+
+
+@MODELS.register("resnet34_imagenet")
+class ResNet34ImageNet(ResNet34):
+    """ResNet-34 with torchvision's ImageNet stem (7x7 stride 2 + max-pool): 32x32 -> 8x8 after
+    the stem. For comparing with papers that used ``torchvision.models.resnet34`` unchanged."""
+
+    default_stem = "imagenet"
 
 
 def build_model(cfg, num_classes: int, in_channels: int) -> nn.Module:

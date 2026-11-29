@@ -98,6 +98,37 @@ def test_resnet_depths():
         assert len(m.layers) == n_blocks
 
 
+def test_imagenet_stem_resnets():
+    """resnet*_imagenet: torchvision's stem (7x7 stride 2 + max-pool) - 32x32 -> 8x8, 28x28 -> 7x7;
+    the CIFAR-style default keeps the full resolution and its state-dict keys."""
+    from types import SimpleNamespace
+
+    import torch
+    from ssfl.models import build_model
+    for name, n_blocks in [("resnet18_imagenet", 8), ("resnet34_imagenet", 16)]:
+        m = build_model(SimpleNamespace(name=name, norm="bn", params={}), num_classes=10, in_channels=3)
+        assert m.stem_type == "imagenet" and len(m.layers) == n_blocks
+        assert m.stem(torch.zeros(2, 3, 32, 32)).shape[-2:] == (8, 8)
+        assert m(torch.zeros(2, 3, 32, 32)).shape == (2, 10)
+        gray = build_model(SimpleNamespace(name=name, norm="bn", params={}), num_classes=11, in_channels=1)
+        assert gray.stem(torch.zeros(2, 1, 28, 28)).shape[-2:] == (7, 7)
+        assert gray(torch.zeros(2, 1, 28, 28)).shape == (2, 11)
+    cifar = build_model(SimpleNamespace(name="resnet34", norm="bn", params={}), num_classes=10, in_channels=3)
+    assert cifar.stem_type == "cifar" and cifar.stem(torch.zeros(2, 3, 32, 32)).shape[-2:] == (32, 32)
+    assert cifar.stem[0].kernel_size == (3, 3) and list(cifar.state_dict())[0] == "stem.0.weight"
+    # the stem can also be chosen through model.params
+    m = build_model(SimpleNamespace(name="resnet18", norm="gn", params={"stem": "imagenet"}), 10, 3)
+    assert m.stem_type == "imagenet"
+    with pytest.raises(ValueError):
+        build_model(SimpleNamespace(name="resnet18", norm="gn", params={"stem": "big"}), 10, 3)
+
+
+@pytest.mark.parametrize("strategy", ["fedavg", "fedlabel"])
+def test_imagenet_stem_trains(tmp_path, strategy):
+    run(cfg_for(tmp_path, **{"strategy.name": strategy, "strategy.params": {}, "model.name": "resnet18_imagenet",
+                             "model.params": {"width": 8}, "server.rounds": 2}))
+
+
 def test_fedprox_mu_and_config_prox():
     cfg = cfg_for("unused", **{"strategy.prox_mu": 0.5})
     assert STRATEGIES.build("fedprox", cfg.strategy, 10, mu=0.01).prox_mu == 0.5   # larger wins
