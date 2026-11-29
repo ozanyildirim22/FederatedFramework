@@ -193,6 +193,19 @@ def test_gui_live_view_runs_and_axes():
         gui.LIVE_VIEW.update(saved)
 
 
+def test_gui_curve_axes():
+    pytest.importorskip("gradio")
+    from ssfl import gui
+    df = gui._typed([{"round": r, "value": r / 100, "run": "a"} for r in range(1, 51)])
+    out, x_lim, y_lim = gui.curve_axes(df)                       # all automatic
+    assert len(out) == 50 and x_lim == [1.0, 50.0] and y_lim[0] < 0.01 and y_lim[1] > 0.5
+    out, x_lim, y_lim = gui.curve_axes(df, 10, 20, 0.3, 0.8)
+    assert out["round"].min() == 10 and out["round"].max() == 20
+    assert x_lim == [10.0, 20.0] and y_lim == [0.3, 0.8]
+    assert gui.curve_axes(df, 0, 30, 0.5, 0.5)[2][1] < 0.32     # Y from = Y to: automatic (data up to 0.30 + 5 %)
+    assert gui.curve_axes(gui._typed([]))[1:] == (None, None)
+
+
 def test_gui_status_chips_have_run_cards():
     pytest.importorskip("gradio")
     from ssfl import gui

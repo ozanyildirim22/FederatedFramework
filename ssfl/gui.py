@@ -1035,6 +1035,44 @@ def live_rows(snap) -> List[Dict[str, Any]]:
     return [r for r in plan if r["name"] in keep]
 
 
+def curve_axes(df: pd.DataFrame, x0=None, x1=None, y0=None, y1=None):
+    """Results -> Curves: (frame, x_lim, y_lim). Rounds: 0 / empty = automatic (points outside
+    the range are dropped). Y: used when "to" > "from", else automatic (from the data, padded:
+    the metric can be an accuracy or a loss). Limits are always explicit, because a chart that
+    had a range keeps it when sent None."""
+    x0 = float(x0) if x0 not in (None, "") and float(x0) > 0 else None
+    x1 = float(x1) if x1 not in (None, "") and float(x1) > 0 else None
+    if len(df) and (x0 is not None or x1 is not None):
+        df = df[df["round"].between(x0 if x0 is not None else -np.inf,
+                                    x1 if x1 is not None else np.inf)].reset_index(drop=True)
+    if not len(df):
+        return df, None, None
+    lo, hi = float(df["round"].min()), float(df["round"].max())
+    x_lim = [x0 if x0 is not None else lo, x1 if x1 is not None else hi]
+    if x_lim[1] <= x_lim[0]:
+        x_lim[1] = x_lim[0] + 1.0
+    y0 = float(y0) if y0 not in (None, "") else 0.0
+    y1 = float(y1) if y1 not in (None, "") else 0.0
+    if y1 > y0:
+        y_lim = [y0, y1]
+    else:
+        vmin, vmax = float(df["value"].min()), float(df["value"].max())
+        pad = 0.05 * (vmax - vmin) or 0.05
+        y_lim = [vmin - pad, vmax + pad]
+    return df, x_lim, y_lim
+
+
+def curve_update(runs_dir, names, metric, smooth=0, only=False, x0=0, x1=0, y0=0, y1=0):
+    """(frame, chart update) of Results -> Curves."""
+    df = smooth_frame(run_curves(runs_dir, names, metric), smooth, only=only)
+    df, x_lim, y_lim = curve_axes(df, x0, x1, y0, y1)
+    # an empty colour map would keep the old legend; the zero-width key resets it
+    cmap = color_map(df, "run") or {"​": "#000000"}
+    import gradio as gr
+    return df, gr.update(value=df, color_map=cmap, x_lim=x_lim, y_lim=y_lim,
+                         y_title=METRIC_LABELS.get(metric, metric))
+
+
 def live_run_choices(snap) -> Dict[str, Any]:
     """Choices (display label, run name) and ticked runs of the "Runs shown" boxes."""
     labels = _run_labels(snap["plan"])
@@ -1854,6 +1892,9 @@ footer { display:none !important; }
 .dl-btn:hover { background:var(--button-secondary-background-fill-hover); }
 .dl-btn.disabled { opacity:.45; cursor:not-allowed; }
 
+/* axis Reset buttons: as tall as the number fields next to them */
+.axes-reset { align-self:stretch; min-height:60px; }
+
 /* KPI cards */
 .kpi-grid { display:grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap:10px; }
 .kpi-run { display:flex; align-items:center; gap:8px; font-size:13.5px; margin:10px 0 6px; }
@@ -2162,14 +2203,14 @@ def build_app():
                                     live_only = gr.Checkbox(LIVE_VIEW["only"], label="Average only", scale=1)
                                 with gr.Row(equal_height=True):
                                     x_from = gr.Number(LIVE_VIEW["x"][0] or 0, label="Round from", minimum=0,
-                                                       precision=0, info="0 = from the start", scale=1)
+                                                       precision=0, info="0 = start", scale=1, min_width=90)
                                     x_to = gr.Number(LIVE_VIEW["x"][1] or 0, label="Round to", minimum=0,
-                                                     precision=0, info="0 = up to the last round", scale=1)
+                                                     precision=0, info="0 = last", scale=1, min_width=90)
                                     y_from = gr.Number(LIVE_VIEW["y"][0], label="Accuracy from", step=0.05,
-                                                       info="0 – 1", scale=1)
+                                                       info="0 – 1", scale=1, min_width=90)
                                     y_to = gr.Number(LIVE_VIEW["y"][1], label="Accuracy to", step=0.05,
-                                                     info="0 – 1", scale=1)
-                                    axes_reset = gr.Button("↺  Reset axes", scale=1)
+                                                     info="0 – 1", scale=1, min_width=90)
+                                    axes_reset = gr.Button("↺  Reset", scale=1, min_width=90, elem_classes="axes-reset")
                                 acc_plot = gr.LinePlot(_live_acc(ctrl.snapshot()), x="round",
                                                        y="value", color="run", title="Test accuracy",
                                                        y_title="accuracy", y_lim=[0, 1], height=300,
@@ -2283,6 +2324,16 @@ def build_app():
                             curve_smooth = gr.Dropdown(SMOOTH_CHOICES, value=50, label="Moving average",
                                                        info="mean of the last N rounds", scale=1)
                             curve_only = gr.Checkbox(False, label="Average only", scale=1)
+                        with gr.Row(equal_height=True):
+                            cx_from = gr.Number(0, label="Round from", minimum=0, precision=0,
+                                                info="0 = start", scale=1, min_width=90)
+                            cx_to = gr.Number(0, label="Round to", minimum=0, precision=0,
+                                              info="0 = last", scale=1, min_width=90)
+                            cy_from = gr.Number(0, label="Y from", step=0.05, info="from = to: auto",
+                                                scale=1, min_width=90)
+                            cy_to = gr.Number(0, label="Y to", step=0.05, info="e.g. 0.8",
+                                              scale=1, min_width=90)
+                            curve_reset = gr.Button("↺  Reset", scale=1, min_width=90, elem_classes="axes-reset")
                         curve_plot = gr.LinePlot(_typed([]), x="round",
                                                  y="value", color="run", height=380)
                     with gr.Tab("🎓  Thesis table", id="thesis"):
@@ -2800,7 +2851,7 @@ def build_app():
 
         # ------------------------------------------------------------ results
         def on_results(d, ds_filter, algo_filter, metric_key, value_key="acc", smooth=0, only=False,
-                       keep_selection=None):
+                       cx0=0, cx1=0, cy0=0, cy1=0, keep_selection=None):
             runs = scan_runs(d)
             datasets = sorted({r["dataset"] for r in runs})
             algos_found = sorted({r["variant"] for r in runs})
@@ -2827,12 +2878,12 @@ def build_app():
             return (gr.update(choices=datasets), gr.update(choices=algos_found),
                     gr.update(choices=names, value=chosen), board_df, thesis_display(thesis_df),
                     csv_link, tex_link, latex, kp,
-                    plot_update(smooth_frame(run_curves(d, chosen, metric_key), smooth, only=only),
-                                y_title=METRIC_LABELS.get(metric_key, metric_key)),
+                    curve_update(d, chosen, metric_key, smooth, only, cx0, cx1, cy0, cy1)[1],
                     board_order(sel), gr.update(choices=run_choices(sel)),
                     gr.update(choices=clear_choices(d)))
 
-        res_inputs = [runs_dir, f_dataset, f_algo, metric, thesis_value, curve_smooth, curve_only]
+        res_inputs = [runs_dir, f_dataset, f_algo, metric, thesis_value, curve_smooth, curve_only,
+                      cx_from, cx_to, cy_from, cy_to]
         res_outputs = [f_dataset, f_algo, run_select, board, thesis, dl_csv, dl_tex, latex_view, res_kpis,
                        curve_plot, board_runs, detail_pick, clear_pick]
 
@@ -2928,22 +2979,30 @@ def build_app():
         f_dataset.input(on_results, res_inputs, res_outputs)
         f_algo.input(on_results, res_inputs, res_outputs)
         thesis_value.input(on_results, res_inputs, res_outputs)
-        def on_curves(d, names, m, smooth=0, only=False):
-            df = smooth_frame(run_curves(d, names, m), smooth, only=only)
-            # an empty colour map would keep the old legend; the zero-width key resets it
-            cmap = color_map(df, "run") or {"​": "#000000"}
-            yield gr.update(value=df, color_map=cmap, y_title=METRIC_LABELS.get(m, m))
+        def on_curves(d, names, m, smooth=0, only=False, x0=0, x1=0, y0=0, y1=0):
+            df, upd = curve_update(d, names, m, smooth, only, x0, x1, y0, y1)
+            yield upd
             # the chart may not redraw a changed set of runs from one update (e.g. after the
             # selection was emptied): re-send the colour scale, as the run details view does
             time.sleep(0.4)
-            yield gr.update(color_map={**cmap, "​": "#000000"})
+            yield gr.update(color_map={**(color_map(df, "run") or {}), "​": "#000000"})
 
-        curve_inputs = [runs_dir, run_select, metric, curve_smooth, curve_only]
+        curve_inputs = [runs_dir, run_select, metric, curve_smooth, curve_only, cx_from, cx_to, cy_from, cy_to]
         # run_select: .change, not .input - a multiselect fires .input before its value is
         # updated when a run is removed or added, so the chart kept showing the old runs
         run_select.change(on_curves, curve_inputs, curve_plot, show_progress="hidden")
         for comp in (metric, curve_smooth, curve_only):
             comp.input(on_curves, curve_inputs, curve_plot)
+        for comp in (cx_from, cx_to, cy_from, cy_to):          # Enter, or leaving the field
+            comp.submit(on_curves, curve_inputs, curve_plot, show_progress="hidden")
+            comp.blur(on_curves, curve_inputs, curve_plot, show_progress="hidden")
+
+        def on_curve_reset(d, names, m, smooth, only, *_):
+            for upd in on_curves(d, names, m, smooth, only, 0, 0, 0, 0):
+                yield 0, 0, 0, 0, upd
+
+        curve_reset.click(on_curve_reset, curve_inputs, [cx_from, cx_to, cy_from, cy_to, curve_plot],
+                          show_progress="hidden")
 
         # --------------------------------------------------------------- load
         app.load(show_yaml, cfg_inputs, yaml_view)
