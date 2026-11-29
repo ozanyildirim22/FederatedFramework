@@ -123,6 +123,73 @@ def test_gui_moving_average_curves():
     assert gui._pale("#000000", 0.4) == "#999999"
 
 
+def test_gui_download_links_carry_the_file(tmp_path):
+    pytest.importorskip("gradio")
+    import base64
+    import re
+    from ssfl import gui
+    run = tmp_path / "cifar10_a1_b050_fedlabel_20261129-170655"
+    run.mkdir()
+    (run / "metrics.csv").write_text("round,test_acc\n1,0.25\n", encoding="utf-8")
+    (run / "config.yaml").write_text("name: x\n", encoding="utf-8")
+    cfg, metrics, summary = gui.run_file_links(run)
+    m = re.search(r'download="([^"]+)" href="data:text/csv;base64,([^"]+)"', metrics)
+    assert m and m.group(1) == "cifar10_a1_b050_fedlabel_20261129-170655_metrics.csv"
+    assert base64.b64decode(m.group(2)) == (run / "metrics.csv").read_bytes()
+    assert "data:text/yaml" in cfg
+    assert 'class="dl-btn disabled"' in summary and "href" not in summary      # no summary.json yet
+    assert all("disabled" in h for h in gui.run_file_links(None))
+    tex = gui.download_link("LaTeX", filename="t.tex", data="\\begin{tabular}".encode())
+    assert "data:application/x-tex;base64," in tex and 'download="t.tex"' in tex
+
+
+def test_gui_live_view_runs_and_axes():
+    pytest.importorskip("gradio")
+    from ssfl import gui
+    cfg_l = gui.load_preset("cifar10_fedlabel_test1.yaml")
+    cfg_a = gui.load_preset("cifar10_fedlabel_test1.yaml")
+    cfg_a.strategy.name = "fedavg"
+    hist = lambda off: [{"round": r, "test_acc": off + r / 100, "train_loss": 1.0, "time_s": 1.0}  # noqa: E731
+                        for r in range(1, 21)]
+    plan = [{"name": "c_fedlabel", "cfg": cfg_l, "status": "running", "history": hist(0.1), "best": 0.3},
+            {"name": "c_fedavg", "cfg": cfg_a, "status": "running", "history": hist(0.2), "best": 0.4}]
+    snap = {"state": "running", "plan": plan, "current": 0, "kind": "experiment", "message": "", "started": 1.0,
+            "parallel": 2, "logs": []}
+    saved = dict(gui.LIVE_VIEW)
+    try:
+        gui.LIVE_VIEW.update(runs=None, runs_for=None, x=[None, None], y=[0.0, 1.0], smooth=0, only=False)
+        assert [r["name"] for r in gui.live_rows(snap)] == ["c_fedlabel", "c_fedavg"]
+        assert gui.render_kpis(snap).count('class="kpi-run"') == 2
+        assert gui.live_run_choices(snap) == {"choices": [("FedLabel", "c_fedlabel"), ("FedAvg", "c_fedavg")],
+                                              "value": ["c_fedlabel", "c_fedavg"]}
+        # only FedAvg ticked: charts and cards follow
+        gui.LIVE_VIEW.update(runs=["c_fedavg"], runs_for=("c_fedlabel", "c_fedavg"))
+        assert set(gui._live_acc(snap)["run"]) == {"FedAvg"}
+        kp = gui.render_kpis(snap)
+        assert kp.count('class="kpi-run"') == 1 and "FedAvg" in kp and "FedLabel" not in kp
+        # a selection made for another job does not hide this job's runs
+        gui.LIVE_VIEW.update(runs_for=("old_run",))
+        assert len(gui.live_rows(snap)) == 2
+        # axis ranges: rounds outside are dropped, a missing bound comes from the data
+        gui.LIVE_VIEW.update(runs=None, x=[5, None], y=[0.2, None])
+        df = gui._live_acc(snap)
+        assert df["round"].min() == 5 and df["round"].max() == 20
+        assert gui.live_axes(df) == ([5.0, 20.0], [0.2, 1.0])
+        gui.LIVE_VIEW.update(x=[None, None])
+        assert gui.live_axes(gui._live_acc(snap))[0] == [1.0, 20.0]       # automatic = the data's rounds
+        assert gui.live_axes(gui._typed([]))[0] is None
+        # one run: the single card row, whatever is ticked
+        one = dict(snap, plan=plan[:1])
+        gui.LIVE_VIEW.update(runs=[], runs_for=("c_fedlabel",))
+        assert len(gui.live_rows(one)) == 1 and 'class="kpi-run"' not in gui.render_kpis(one)
+        # two runs of the same algorithm get told apart
+        assert gui._run_labels([plan[0], dict(plan[0], name="c_fedlabel_s43")]) == {
+            "c_fedlabel": "FedLabel · c_fedlabel", "c_fedlabel_s43": "FedLabel · c_fedlabel_s43"}
+    finally:
+        gui.LIVE_VIEW.clear()
+        gui.LIVE_VIEW.update(saved)
+
+
 def test_gui_status_chips_have_run_cards():
     pytest.importorskip("gradio")
     from ssfl import gui

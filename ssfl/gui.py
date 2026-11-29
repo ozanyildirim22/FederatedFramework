@@ -24,7 +24,6 @@ import html
 import json
 import math
 import re
-import tempfile
 import threading
 import time
 import traceback
@@ -830,10 +829,29 @@ def _kpi(label: str, value: str, sub: str = "", accent: str = "") -> str:
 
 
 def render_kpis(snap) -> str:
+    """Accuracy cards: one row for a single run; with several runs, a labelled row for each
+    run ticked under "Runs shown" (see ``live_rows``)."""
     plan, cur = snap["plan"], snap["current"]
-    hist = plan[cur]["history"] if 0 <= cur < len(plan) else []
+    if len(plan) <= 1:
+        return _kpi_row(plan[cur] if 0 <= cur < len(plan) else None)
+    shown = live_rows(snap)
+    if not shown:
+        return '<div class="algo-info empty">Tick a run under <b>Runs shown</b> to see its cards.</div>'
+    labels = _run_labels(plan)
+    out = []
+    for r in shown:
+        color = ALGO_COLORS.get(labels[r["name"]], "var(--ss-a)")
+        out.append(f'<div class="kpi-run"><span class="kpi-run-dot" style="background:{color}"></span>'
+                   f'<b>{html.escape(labels[r["name"]])}</b>'
+                   f'<span class="muted">{STATUS_ICON.get(r["status"], "")} {html.escape(r["name"])}</span>'
+                   f'</div>{_kpi_row(r)}')
+    return "".join(out)
+
+
+def _kpi_row(run: Optional[Dict[str, Any]]) -> str:
+    hist = run["history"] if run else []
     last_eval = next((r for r in reversed(hist) if "test_acc" in r), None)
-    best = plan[cur]["best"] if 0 <= cur < len(plan) else None
+    best = run["best"] if run else None
     last = hist[-1] if hist else {}
     pct = lambda v: f"{100 * v:.1f}<span>%</span>" if v is not None and v == v else "—"  # noqa: E731
     best_round = ""
@@ -931,30 +949,89 @@ def _typed(rows: List[Dict[str, Any]], group: str = "run") -> pd.DataFrame:
     return df.astype({"round": "int64", "value": "float64", group: "str"})
 
 
-def _long_frame(snap, metric: str, label_by_algo: bool = True) -> pd.DataFrame:
+def _run_labels(plan: Sequence[Dict[str, Any]]) -> Dict[str, str]:
+    """Display name of every run of a job: its algorithm (keeps the algorithm colour), or
+    ``"<algorithm> · <run>"`` when several runs share an algorithm."""
+    algos = [algo_label(r["cfg"].strategy.name) for r in plan]
+    return {r["name"]: (a if algos.count(a) == 1 else f"{a} · {r['name']}") for r, a in zip(plan, algos)}
+
+
+def _long_frame(snap, metric: str, label_by_algo: bool = True, rows_of=None) -> pd.DataFrame:
+    """``rows_of``: the plan rows to include (default: all)."""
     rows = []
-    for r in snap["plan"]:
-        name = algo_label(r["cfg"].strategy.name) if label_by_algo else r["name"]
+    plan = snap["plan"] if rows_of is None else rows_of
+    labels = _run_labels(snap["plan"])
+    for r in plan:
+        name = labels[r["name"]] if label_by_algo else r["name"]
         for rec in r["history"]:
             if metric in rec and rec[metric] == rec[metric]:
                 rows.append({"round": int(rec["round"]), "value": float(rec[metric]), "run": name})
     return _typed(rows)
 
 
-#: Moving average shown in the live accuracy chart (one GUI process = one user: a plain dict,
-#: so the streaming updates and the dropdown agree).
-LIVE_VIEW: Dict[str, Any] = {"smooth": 50, "only": False}
+#: What the live dashboard shows (one GUI process = one user: a plain dict, so the streaming
+#: updates and the controls agree): moving average, the runs shown (``runs`` = names ticked for
+#: the job whose names are ``runs_for``; any other job shows all its runs) and the accuracy
+#: chart's axis ranges (None = automatic).
+LIVE_VIEW: Dict[str, Any] = {"smooth": 50, "only": False, "runs": None, "runs_for": None,
+                             "x": [None, None], "y": [0.0, 1.0]}
+
+
+def live_rows(snap) -> List[Dict[str, Any]]:
+    """Plan rows shown in the live charts and cards."""
+    plan = snap["plan"]
+    if (len(plan) <= 1 or LIVE_VIEW.get("runs") is None
+            or LIVE_VIEW.get("runs_for") != tuple(r["name"] for r in plan)):
+        return list(plan)
+    return [r for r in plan if r["name"] in LIVE_VIEW["runs"]]
+
+
+def live_run_choices(snap) -> Dict[str, Any]:
+    """Choices (display label, run name) and ticked runs of the "Runs shown" boxes."""
+    labels = _run_labels(snap["plan"])
+    return {"choices": [(labels[r["name"]], r["name"]) for r in snap["plan"]],
+            "value": [r["name"] for r in live_rows(snap)]}
+
+
+def live_axes(df: pd.DataFrame) -> Tuple[Optional[List[float]], List[float]]:
+    """(x_lim, y_lim) of the live accuracy chart: the ranges typed in, a missing bound
+    taken from the data (rounds) or 0 / 1 (accuracy). The round range is always sent
+    explicitly: once a chart had an x range, ``x_lim=None`` would leave it in place."""
+    x0, x1 = LIVE_VIEW["x"]
+    y0, y1 = LIVE_VIEW["y"]
+    x_lim = None
+    if len(df) or x0 is not None or x1 is not None:
+        lo = float(df["round"].min()) if len(df) else 0.0
+        hi = float(df["round"].max()) if len(df) else 1.0
+        x_lim = [float(x0) if x0 is not None else lo, float(x1) if x1 is not None else hi]
+        if x_lim[1] <= x_lim[0]:
+            x_lim[1] = x_lim[0] + 1.0
+    return x_lim, [float(y0) if y0 is not None else 0.0, float(y1) if y1 is not None else 1.0]
 
 
 def _live_acc(snap) -> pd.DataFrame:
-    return smooth_frame(_long_frame(snap, "test_acc"), LIVE_VIEW["smooth"], only=LIVE_VIEW["only"])
+    df = smooth_frame(_long_frame(snap, "test_acc", rows_of=live_rows(snap)), LIVE_VIEW["smooth"],
+                      only=LIVE_VIEW["only"])
+    x0, x1 = LIVE_VIEW["x"]
+    if len(df) and (x0 is not None or x1 is not None):       # points outside the range are not drawn
+        keep = df["round"].between(x0 if x0 is not None else -np.inf, x1 if x1 is not None else np.inf)
+        df = df[keep].reset_index(drop=True)
+    return df
+
+
+def live_acc_update(snap):
+    df = _live_acc(snap)
+    x_lim, y_lim = live_axes(df)
+    return plot_update(df, x_lim=x_lim, y_lim=y_lim)
 
 
 def _pl_frame(snap) -> pd.DataFrame:
     rows = []
-    multi = len([r for r in snap["plan"] if r["history"]]) > 1
-    for r in snap["plan"]:
-        a = algo_label(r["cfg"].strategy.name)
+    shown = live_rows(snap)
+    labels = _run_labels(snap["plan"])
+    multi = len([r for r in shown if r["history"]]) > 1
+    for r in shown:
+        a = labels[r["name"]]
         for rec in r["history"]:
             for k, lab in (("train_mask_rate", "mask rate"), ("train_pl_acc", "PL accuracy")):
                 if k in rec and rec[k] == rec[k]:
@@ -1337,24 +1414,38 @@ def render_run_details(meta: Dict[str, Any], run_dir: Path) -> str:
     return f'<div class="details">{head}{kpis}<div class="dgrid">{body}</div>{note}</div>'
 
 
-def downloadable(run_dir: Path, names: Sequence[str]) -> List[Optional[str]]:
-    """Copies of a run's files in the temp folder, for the download buttons.
+DOWNLOAD_MIME = {".csv": "text/csv", ".json": "application/json", ".yaml": "text/yaml",
+                 ".tex": "application/x-tex"}
+#: files larger than this are not embedded in a download link (run files are far smaller)
+DOWNLOAD_MAX_BYTES = 20 * 2**20
 
-    Gradio only serves files from the working directory or the temp folder. Runs on
-    Google Drive (/content/drive/...) are outside both, and returning their paths
-    failed the whole update ("Error" on every panel)."""
-    import shutil
-    dest = Path(tempfile.gettempdir()) / "ssfl_studio" / "run_files" / Path(run_dir).name
-    dest.mkdir(parents=True, exist_ok=True)
-    out: List[Optional[str]] = []
-    for n in names:
-        src = Path(run_dir) / n
-        if src.exists():
-            shutil.copy2(src, dest / n)
-            out.append(str(dest / n))
-        else:
-            out.append(None)
-    return out
+
+def download_link(label: str, path=None, filename: Optional[str] = None, data: Optional[bytes] = None) -> str:
+    """A download button that carries the file itself (``data:`` URL in an ``<a download>``).
+
+    Gradio's own file links (``gr.DownloadButton``) point at the address the server sees.
+    Behind Colab's port proxy (``…colab.dev``) that is an internal host the browser cannot
+    reach, and the download failed with "connection to server was lost". Run files are
+    small, so embedding them works through any proxy, gradio.live or localhost."""
+    if data is None and path is not None and Path(path).is_file() and Path(path).stat().st_size <= DOWNLOAD_MAX_BYTES:
+        data = Path(path).read_bytes()
+    name = filename or (Path(path).name if path is not None else label)
+    if data is None:
+        return f'<span class="dl-btn disabled">⬇ {html.escape(label)}</span>'
+    import base64
+    mime = DOWNLOAD_MIME.get(Path(name).suffix.lower(), "application/octet-stream")
+    return (f'<a class="dl-btn" download="{html.escape(name, quote=True)}" '
+            f'href="data:{mime};base64,{base64.b64encode(data).decode("ascii")}">⬇ {html.escape(label)}</a>')
+
+
+RUN_FILES = ("config.yaml", "metrics.csv", "summary.json")
+
+
+def run_file_links(run_dir: Optional[Path]) -> List[str]:
+    """Download links of a run's files, saved as ``<run folder>_<file>`` so downloads of
+    different runs do not overwrite each other."""
+    return [download_link(n, Path(run_dir) / n if run_dir else None,
+                          f"{Path(run_dir).name}_{n}" if run_dir else n) for n in RUN_FILES]
 
 
 def detail_frames(run_dir: Path) -> Tuple[pd.DataFrame, pd.DataFrame]:
@@ -1705,8 +1796,21 @@ footer { display:none !important; }
 .q-stopped, .q-cancelled { opacity:.6; }
 .q-paused, .q-waiting { border-color:#f59e0b; color:#b45309; background:rgba(245,158,11,.08); }
 
+/* download links (data: URLs, see download_link) styled as buttons */
+.dl-cell { min-width:0 !important; }
+.dl-btn { display:flex; align-items:center; justify-content:center; width:100%; min-height:40px;
+  padding:8px 14px; border-radius:var(--button-large-radius, 10px); font-weight:600; font-size:14px;
+  border:1px solid var(--border-color-primary); background:var(--button-secondary-background-fill);
+  color:var(--button-secondary-text-color) !important; text-decoration:none !important; box-sizing:border-box; }
+.dl-btn:hover { background:var(--button-secondary-background-fill-hover); }
+.dl-btn.disabled { opacity:.45; cursor:not-allowed; }
+
 /* KPI cards */
 .kpi-grid { display:grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap:10px; }
+.kpi-run { display:flex; align-items:center; gap:8px; font-size:13.5px; margin:10px 0 6px; }
+.kpi-run:first-child { margin-top:0; }
+.kpi-run .muted { font-size:12px; }
+.kpi-run-dot { width:10px; height:10px; border-radius:50%; display:inline-block; }
 .kpi-grid.four { grid-template-columns: repeat(4, minmax(0,1fr)); }
 @media (max-width: 900px) { .kpi-grid, .kpi-grid.four { grid-template-columns: repeat(2, minmax(0,1fr)); } }
 .kpi { border-radius:14px; padding:12px 14px; border:1px solid var(--border-color-primary);
@@ -1993,6 +2097,9 @@ def build_app():
                                 resume_cancel = gr.Button("Cancel", scale=1)
                         notice = gr.Markdown("", visible=False)
                         status = gr.HTML(render_status(ctrl.snapshot()))
+                        live_runs = gr.CheckboxGroup(**live_run_choices(ctrl.snapshot()), label="Runs shown",
+                                                     info="cards and live charts show the ticked runs",
+                                                     visible=len(ctrl.snapshot()["plan"]) > 1)
                         kpis = gr.HTML(render_kpis(ctrl.snapshot()))
                         with gr.Tabs() as dash_tabs:
                             with gr.Tab("📈  Live charts", id="charts"):
@@ -2003,6 +2110,16 @@ def build_app():
                                                                    "pale per-round values (as in paper figures)",
                                                               scale=2)
                                     live_only = gr.Checkbox(LIVE_VIEW["only"], label="Average only", scale=1)
+                                with gr.Row(equal_height=True):
+                                    x_from = gr.Number(LIVE_VIEW["x"][0] or 0, label="Round from", minimum=0,
+                                                       precision=0, info="0 = from the start", scale=1)
+                                    x_to = gr.Number(LIVE_VIEW["x"][1] or 0, label="Round to", minimum=0,
+                                                     precision=0, info="0 = up to the last round", scale=1)
+                                    y_from = gr.Number(LIVE_VIEW["y"][0], label="Accuracy from", step=0.05,
+                                                       info="0 – 1", scale=1)
+                                    y_to = gr.Number(LIVE_VIEW["y"][1], label="Accuracy to", step=0.05,
+                                                     info="0 – 1", scale=1)
+                                    axes_reset = gr.Button("↺  Reset axes", scale=1)
                                 acc_plot = gr.LinePlot(_live_acc(ctrl.snapshot()), x="round",
                                                        y="value", color="run", title="Test accuracy",
                                                        y_title="accuracy", y_lim=[0, 1], height=300,
@@ -2106,9 +2223,9 @@ def build_app():
                                                       title="Losses", y_title="loss", color_title=" ", height=300)
                         with gr.Row():
                             load_btn = gr.Button("↻  Load these settings into Experiment", variant="primary")
-                            dl_run_cfg = gr.DownloadButton("⬇  config.yaml", value=None)
-                            dl_run_metrics = gr.DownloadButton("⬇  metrics.csv", value=None)
-                            dl_run_summary = gr.DownloadButton("⬇  summary.json", value=None)
+                            # data: links instead of gr.DownloadButton (see download_link)
+                            dl_run_cfg, dl_run_metrics, dl_run_summary = (
+                                gr.HTML(h, elem_classes="dl-cell") for h in run_file_links(None))
                     with gr.Tab("📈  Curves", id="curves"):
                         with gr.Row():
                             run_select = gr.Dropdown([], value=[], multiselect=True,
@@ -2130,8 +2247,8 @@ def build_app():
                                                 label="Value")
                         thesis = gr.Dataframe(pd.DataFrame(), wrap=True)
                         with gr.Row():
-                            dl_csv = gr.DownloadButton("⬇  Leaderboard CSV", value=None)
-                            dl_tex = gr.DownloadButton("⬇  Thesis table LaTeX", value=None)
+                            dl_csv = gr.HTML(download_link("Leaderboard CSV"), elem_classes="dl-cell")
+                            dl_tex = gr.HTML(download_link("Thesis table LaTeX"), elem_classes="dl-cell")
                         latex_view = gr.Code("", language="latex", label="LaTeX", lines=12)
                     with gr.Tab("🗑️  Clear runs", id="clear"):
                         gr.Markdown("Delete previous run folders from the runs folder above. Deleting is "
@@ -2321,18 +2438,48 @@ def build_app():
 
         # ---------------------------------------------------- live dashboard
         def exp_view(snap):
-            return (render_status(snap), render_kpis(snap), plot_update(_live_acc(snap)),
-                    plot_update(_long_frame(snap, "train_loss")), plot_update(_pl_frame(snap), "series"),
-                    "\n".join(snap["logs"][-400:]), _metrics_table(snap))
+            return (render_status(snap), render_kpis(snap), live_acc_update(snap),
+                    plot_update(_long_frame(snap, "train_loss", rows_of=live_rows(snap))),
+                    plot_update(_pl_frame(snap), "series"),
+                    "\n".join(snap["logs"][-400:]), _metrics_table(snap),
+                    gr.update(visible=len(snap["plan"]) > 1, **live_run_choices(snap)))
 
-        exp_outputs = [status, kpis, acc_plot, loss_plot, pl_plot, log, metrics]
+        exp_outputs = [status, kpis, acc_plot, loss_plot, pl_plot, log, metrics, live_runs]
 
-        def on_live_smooth(n, only):
-            LIVE_VIEW["smooth"], LIVE_VIEW["only"] = int(n or 0), bool(only)
-            return plot_update(_live_acc(ctrl.snapshot()))
+        # "Runs shown", moving average and axis ranges: store them, then redraw cards and charts
+        live_controls = [live_runs, live_smooth, live_only, x_from, x_to, y_from, y_to]
+        live_targets = [kpis, acc_plot, loss_plot, pl_plot]
 
-        live_smooth.input(on_live_smooth, [live_smooth, live_only], acc_plot)
-        live_only.input(on_live_smooth, [live_smooth, live_only], acc_plot)
+        def _num(v, zero_is_auto=False):
+            if v is None or v == "" or (zero_is_auto and float(v) <= 0):
+                return None
+            return float(v)
+
+        def on_live_view(runs, n, only, x0, x1, y0, y1):
+            snap = ctrl.snapshot()
+            names = tuple(r["name"] for r in snap["plan"])
+            picked = [r for r in (runs or []) if r in names]
+            # boxes of an earlier job (none of their runs in this one): show all runs
+            LIVE_VIEW.update(smooth=int(n or 0), only=bool(only),
+                             runs=None if (runs and not picked) else picked, runs_for=names,
+                             x=[_num(x0, True), _num(x1, True)], y=[_num(y0), _num(y1)])
+            return (render_kpis(snap), live_acc_update(snap),
+                    plot_update(_long_frame(snap, "train_loss", rows_of=live_rows(snap))),
+                    plot_update(_pl_frame(snap), "series"))
+
+        live_runs.input(on_live_view, live_controls, live_targets, show_progress="hidden")
+        for comp in (live_smooth, live_only):
+            comp.input(on_live_view, live_controls, live_targets, show_progress="hidden")
+        for comp in (x_from, x_to, y_from, y_to):          # when the field is left or Enter is pressed
+            comp.submit(on_live_view, live_controls, live_targets, show_progress="hidden")
+            comp.blur(on_live_view, live_controls, live_targets, show_progress="hidden")
+
+        def on_axes_reset(*vals):
+            runs, n, only = vals[:3]
+            return (0, 0, 0.0, 1.0, *on_live_view(runs, n, only, 0, 0, 0.0, 1.0))
+
+        axes_reset.click(on_axes_reset, live_controls, [x_from, x_to, y_from, y_to] + live_targets,
+                         show_progress="hidden")
 
         def stream(view, kind):
             """Push a full update whenever the job changes, and refresh only the status
@@ -2378,12 +2525,12 @@ def build_app():
             *vals, par = vals
             if ctrl.running or speed.running:
                 yield (warn("A job or speed check is already running — stop it first."), gr.update(),
-                       *[gr.update()] * 7)
+                       *[gr.update()] * len(exp_outputs))
                 return
             try:
                 cfgs = _configs(*vals)
             except Exception as e:  # noqa: BLE001
-                yield (warn(e), gr.update(), *[gr.update()] * 7)
+                yield (warn(e), gr.update(), *[gr.update()] * len(exp_outputs))
                 return
             ctrl.start([(c.name, c, "queued") for c in cfgs], "experiment", parallel=int(par or 1))
             first = True
@@ -2440,18 +2587,18 @@ def build_app():
         def on_resume_go(paths, par):
             if ctrl.running or speed.running:
                 yield (warn("A job or speed check is already running — stop it first."), gr.update(),
-                       gr.update(), *[gr.update()] * 7)
+                       gr.update(), *[gr.update()] * len(exp_outputs))
                 return
             if not paths:
                 yield (warn("Pick at least one run to resume."), gr.update(), gr.update(),
-                       *[gr.update()] * 7)
+                       *[gr.update()] * len(exp_outputs))
                 return
             plan = []
             for p in sorted((Path(p) for p in paths), key=run_start_key):   # paused run first, then its queue
                 try:
                     cfg = ExperimentConfig.from_yaml(p / "config.yaml")
                 except Exception as e:  # noqa: BLE001
-                    yield (warn(f"{p.name}: {e}"), gr.update(), gr.update(), *[gr.update()] * 7)
+                    yield (warn(f"{p.name}: {e}"), gr.update(), gr.update(), *[gr.update()] * len(exp_outputs))
                     return
                 plan.append((cfg.name, cfg, "queued", str(p)))
             ctrl.start(plan, "experiment", parallel=int(par or 1))
@@ -2588,12 +2735,10 @@ def build_app():
                    and (not algo_filter or r["variant"] in algo_filter)]
             board_df = leaderboard(sel)
             thesis_df = thesis_table(sel, value_key)
-            tmp = Path(tempfile.gettempdir()) / "ssfl_studio"
-            tmp.mkdir(exist_ok=True)
-            csv_path, tex_path = tmp / "leaderboard.csv", tmp / "thesis_table.tex"
-            board_df.to_csv(csv_path, index=False)
             latex = to_latex(thesis_df, THESIS_VALUES[value_key], digits=3 if value_key == "ratio" else 2)
-            tex_path.write_text(latex, encoding="utf-8")
+            csv_link = download_link("Leaderboard CSV", filename="leaderboard.csv",
+                                     data=board_df.to_csv(index=False).encode("utf-8"))
+            tex_link = download_link("Thesis table LaTeX", filename="thesis_table.tex", data=latex.encode("utf-8"))
             names = [r["run"] for r in sel]
             ranked = [r["run"] for r in sorted(sel, key=lambda r: -(r["best_acc"] or 0))]
             chosen = [n for n in (keep_selection or []) if n in names] or ranked[:5]
@@ -2608,7 +2753,7 @@ def build_app():
                   + _kpi("Algorithms", str(len({r['variant'] for r in sel})), "", "a4") + "</div>")
             return (gr.update(choices=datasets), gr.update(choices=algos_found),
                     gr.update(choices=names, value=chosen), board_df, thesis_display(thesis_df),
-                    str(csv_path), str(tex_path), latex, kp,
+                    csv_link, tex_link, latex, kp,
                     plot_update(smooth_frame(run_curves(d, chosen, metric_key), smooth, only=only),
                                 y_title=METRIC_LABELS.get(metric_key, metric_key)),
                     board_order(sel), gr.update(choices=run_choices(sel)),
@@ -2674,7 +2819,7 @@ def build_app():
                 return
             try:
                 acc, loss = detail_frames(run_dir)
-                files = downloadable(run_dir, ("config.yaml", "metrics.csv", "summary.json"))
+                files = run_file_links(run_dir)
                 page = render_run_details(meta, run_dir)
             except Exception as e:  # noqa: BLE001 - show it in the panel, not as a failed update
                 yield (_error_html(f"Cannot show {run}: {e}", traceback.format_exc()), *[gr.update()] * 5)
@@ -2711,11 +2856,20 @@ def build_app():
         f_algo.input(on_results, res_inputs, res_outputs)
         thesis_value.input(on_results, res_inputs, res_outputs)
         def on_curves(d, names, m, smooth=0, only=False):
-            return plot_update(smooth_frame(run_curves(d, names, m), smooth, only=only),
-                               y_title=METRIC_LABELS.get(m, m))
+            df = smooth_frame(run_curves(d, names, m), smooth, only=only)
+            # an empty colour map would keep the old legend; the zero-width key resets it
+            cmap = color_map(df, "run") or {"​": "#000000"}
+            yield gr.update(value=df, color_map=cmap, y_title=METRIC_LABELS.get(m, m))
+            # the chart may not redraw a changed set of runs from one update (e.g. after the
+            # selection was emptied): re-send the colour scale, as the run details view does
+            time.sleep(0.4)
+            yield gr.update(color_map={**cmap, "​": "#000000"})
 
         curve_inputs = [runs_dir, run_select, metric, curve_smooth, curve_only]
-        for comp in (run_select, metric, curve_smooth, curve_only):
+        # run_select: .change, not .input - a multiselect fires .input before its value is
+        # updated when a run is removed or added, so the chart kept showing the old runs
+        run_select.change(on_curves, curve_inputs, curve_plot, show_progress="hidden")
+        for comp in (metric, curve_smooth, curve_only):
             comp.input(on_curves, curve_inputs, curve_plot)
 
         # --------------------------------------------------------------- load
