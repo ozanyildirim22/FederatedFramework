@@ -1,19 +1,21 @@
 # Handoff 4 — this conversation (2026-11-29)
 
-Repository: https://github.com/ozanyildirim22/FederatedFramework, branch `main`, pushed up to `278c356`.
-Nothing is uncommitted. All 136 tests pass (`python -m pytest -q tests`).
+Repository: https://github.com/ozanyildirim22/FederatedFramework, branch `main`, pushed up to `ea001d9`.
+Nothing is uncommitted. All 140 tests pass (`python -m pytest -q tests`).
 
 **Working rules from the user** (unchanged from handoff 3, plus what came up here)
 - Commit and push only when the user says so.
 - Use **Fast GPU mode** for every framework run.
 - The user is a beginner: explain simply, with small tables.
 - Experiments run on Colab (A100 80 GB). The user opens the GUI through Colab's port proxy
-  (`https://7861-…prod.r.colab.dev/`, changes per runtime) in **their own Chrome** (Claude in Chrome); the
+  (last: `https://7860-gpu-a100-hm-euw4a0-20u1r7amb176b-a.europe-west4.prod.r.colab.dev/`, changes per runtime/port) in **their own Chrome** (Claude in Chrome); the
   built-in browser pane is not signed in to Google and gets a 404. Run folders: `/content/drive/MyDrive/ssfl/runs`.
 - Restart the Colab GUI cell (after `git pull`) only when nothing is running. The user keeps the Colab
   notebook tab open; a closed/idle tab killed one runtime (the FedLabel run was resumed from its checkpoint).
 - When offered "workaround to save ~1 h" vs "simple way", the user chose the simple way.
 - The user wants paper-like curves (evaluate every round, moving average).
+- **Run experiments only in the framework on Colab, never on the user's laptop** (a local run was stopped on request).
+- If the GUI tab freezes (long charts), open a new tab; a blank first load needs a reload.
 - **Parallel runs: group by length.** Run FedLabel runs together, not beside a FedAvg run (FedAvg finishes in
   ~40 min and the A100 then runs one FedLabel alone for hours at low load). If short and long runs share a
   job, queue enough runs that a freed slot immediately starts the next one. The runner refills free slots
@@ -33,8 +35,10 @@ Nothing is uncommitted. All 136 tests pass (`python -m pytest -q tests`).
 
 | `278c356` | **➕ Add to queue** (Experiment tab): puts the form's runs (one per ticked algorithm) into the *running* experiment job. A parallel job starts them as soon as a slot is free (`ParallelRunner.add`, refused once the runner has closed); a one-at-a-time job runs them after the current ones. Refused while pausing/stopping or for a grid job. Use it to keep every slot busy (e.g. add the next FedLabel run when FedAvg finishes). "Runs shown" keeps your choice; added runs appear ticked. Tests in `tests/test_parallel.py`. |
 
-**The Colab GUI still runs build `317ab6e`**: `git pull` + restart the GUI cell (when nothing runs) to get
-the moving average, hover card, PathMNIST augmentation and the `bd61caa` changes.
+| `48926ad` | `resnet18_imagenet` / `resnet34_imagenet` (or `model.params.stem: imagenet`): torchvision's ImageNet stem (7×7 stride 2 + max-pool), 32×32 → 8×8 after the stem. Default CIFAR-style ResNets unchanged. |
+| `ea001d9` | Results → Curves: Round from/to, Y from/to (from = to → automatic), Reset; live chart axis controls in one compact row. |
+
+**The Colab GUI runs build `48926ad`** (Curves axis controls `ea001d9` need one more `git pull` + restart when nothing runs).
 
 ## 2. Experiment results (single seed, official test split, test1 settings, Fast GPU, eval every round unless noted)
 
@@ -47,7 +51,8 @@ the moving average, hover card, PathMNIST augmentation and the `bd61caa` changes
 | `organamnist_a1_b050_fedavg` (α 1) | **89.6** | 91.5 | 90.4 | 59.74 (FedAvg 100 %: 81.49) |
 | `organamnist_test1_fast_fedlabel` (α 0.1, β 0.95, eval every 50; handoff 3) | 67.6 | 74.7 | — | 69.43 ± 1.58 |
 | `organamnist_test1_fast_fedavg` (α 0.1; handoff 3) | 55.0 | 68.6 | — | 41.90 |
-| `cifar10_a1_b050_fedlabel` / `_fedavg` (α 1, β 0.5) | **running at handoff** | | | 48.89 / 40.11 (FedAvg 100 %: 57.17) |
+| `cifar10_a1_b050_fedlabel` (α 1, β 0.5) | **73.7** | 83.6 | ~74 | 48.89 ± 0.91 (Table 4) |
+| `cifar10_a1_b050_fedavg` (α 1) | **60.3** | 62.0 | 58.4 | 40.11 (FedAvg 100 %: 57.17) |
 
 - **β 0.5 vs 0.9 (CIFAR-10 α 0.1):** β 0.5 was higher at all 16 common evaluation rounds (average 28.6 vs 21.2 %;
   rounds 600–800: 38.2 vs 33.2 %) and left the early 10 % collapse much sooner → β 0.5 used from then on.
@@ -57,8 +62,21 @@ the moving average, hover card, PathMNIST augmentation and the `bd61caa` changes
   runtime (accuracy continued at 35.7 %, not reset).
 - The old `cifar10_a0p1_b090_fedavg` stopped at r186 (19.3 %) on the old build without checkpoint → replaced by
   `cifar10_a0p1_b050_fedavg` (FedAvg does not use β).
-- `cifar10_a1_b050_*` started 17:06 Colab time: FedLabel ~15 s/round (≈ 3 h 20 min), FedAvg ~3 s/round (≈ 40 min).
-  Read the results from the Results tab; compare with Table 4.
+- **α 1 results are far above the paper on both datasets** (CIFAR-10 FedAvg with 20 % labels > paper's FedAvg 100 %).
+  The user doubted them; checked (section 3): no leak, no bug.
+- **8×8 (ImageNet-stem) test, 100 rounds, CIFAR-10 α 1, β 0.5, 4 runs in one job (parallel 4 + Add to queue):**
+
+  | Run (100 rounds) | Final | Best | Avg last 50 |
+  |---|---|---|---|
+  | FedLabel `resnet34_imagenet` (`cifar10_a1_b050_r34in_r100_fedlabel`) | 39.0 | 42.8 | 32.5 |
+  | FedLabel `resnet34` (`cifar10_a1_b050_r34_r100_fedlabel`) | 33.6 | 33.6 | 25.4 |
+  | FedAvg `resnet34_imagenet` | 27.6 | 27.8 | 23.1 |
+  | FedAvg `resnet34` | 33.4 | 35.3 | 31.1 |
+
+  Opposite effects (FedLabel up, FedAvg down); 100 rounds and one seed are too early to say whether the model
+  variant explains the gap to the paper. Speed: FedLabel ~20.6 (8×8) vs ~29.6 s/round with 4 runs sharing the GPU,
+  both took 26.6 min in total; FedAvg no difference (small batches → per-step overhead dominates).
+  **Proposed next:** 8×8 FedLabel + FedAvg for 800 rounds (≈ 3 h) to compare with 73.7 / 60.3 and the paper.
 - **Parallel runs (A100), measured:** FedLabel 13.0 s/round alone vs ~15 s with FedAvg beside it; FedAvg 2.8 → 3.1 s
   → about **1.8× throughput** with 2 parallel runs.
 
@@ -67,6 +85,10 @@ the moving average, hover card, PathMNIST augmentation and the `bd61caa` changes
 - **OrganAMNIST α 1 numbers checked:** 0 identical images between train (34,561) and test (17,778); nearest-train
   pixel difference median 37/255 (no near-copies); 5 % labels = 1,729 images (142–198 per client); FedAvg trains on
   labeled data only; official MedMNIST split (test = other CT scans).
+- **CIFAR-10 α 1 checked:** losses use only pseudo-labels (hidden labels only in `_pl_correct`), official test set
+  (`make_holdout` → `parts[1]`), labeled split exactly 20 %, evaluation in eval mode on all 10,000 test images, model
+  from scratch. **Shuffled-label control** (same pipeline, FedAvg, 40 rounds): real labels 13 → 29 %, shuffled labels
+  9.8–10.8 % (chance) → no leak. Our ResNets are CIFAR-style (3×3 stem, no max-pool), possibly unlike the paper's.
 - **MedMNIST v2 benchmark (corrected):** ResNet-18 (28) OrganAMNIST ACC **90.0 %**, PathMNIST **90.7 %**
   (ResNet-18 (224): 92.0 / 90.9), full labels, Adam 1e-3, 100 epochs. (An earlier answer said 93–95 % — wrong.)
 - **CIFAR-10 matches the paper; OrganAMNIST is much higher than the paper** (FedAvg especially, and α 1 FedAvg with
@@ -94,8 +116,9 @@ the moving average, hover card, PathMNIST augmentation and the `bd61caa` changes
 
 ## 4. Next steps
 
-1. **Read the CIFAR-10 α 1 results** (`cifar10_a1_b050_fedlabel` / `_fedavg`), compare with Table 4 (48.89 / 40.11).
-2. **Restart the Colab GUI** (`git pull`) once nothing runs, and give Claude the new link.
+1. **8×8 model, 800 rounds** (CIFAR-10 α 1, FedLabel + FedAvg, `resnet34_imagenet`) to test whether the model variant
+   explains the gap to the paper (compare with 73.7 / 60.3 and 48.89 / 40.11). Not started; the user was asked.
+2. **`git pull` + restart the Colab GUI** once nothing runs (gets `ea001d9`), and give Claude the link.
 3. **E-mail to the FedLabel authors**: draft below; the user reviews it with the teacher and sends it themselves.
 4. **β-validation grid** (`beta_val.yaml`, Thesis grid tab, parallel 4, output `runs_betaval`; estimate 1.5–2 h
    OrganAMNIST + 6–8 h CIFAR-10). Postponed because the user wanted α 1 results first.
@@ -108,7 +131,7 @@ the moving average, hover card, PathMNIST augmentation and the `bd61caa` changes
 ## 5. Useful commands
 
 ```bash
-python -m pytest -q tests                                   # 136 tests
+python -m pytest -q tests                                   # 140 tests
 python -m ssfl --grid configs/grids/beta_val.yaml --dry-run
 python -m ssfl --grid configs/grids/beta_val.yaml --parallel 4 \
     --set output_dir=/content/drive/MyDrive/ssfl/runs_betaval data.root=/content/drive/MyDrive/ssfl/data
