@@ -12,6 +12,9 @@ dataset lives on the training device as one ``uint8`` tensor (OrganAMNIST
   and magnitudes). Each sample draws its own ops and signs, and samples that drew
   the same op are transformed together. Cutout follows ``RandomErasing(p=1,
   scale=(0.02, 0.15), ratio=(0.5, 2), value=0)`` after normalisation.
+* ``data.aug_policy: pathology`` adds a random 90-degree rotation to both views, light H&E stain
+  jitter to the weak view and strong stain jitter to the strong one, and drops Solarize /
+  Posterize / Equalize from RandAugment, as ``AugmentationFactory`` does.
 
 The views are statistically the same as the CPU ones, but not bit-identical
 (tensor vs PIL backends, and the random draws are made in batches). Use the CPU
@@ -27,6 +30,7 @@ import torchvision.transforms.v2.functional as F2
 from torchvision.transforms import InterpolationMode
 from torchvision.transforms.autoaugment import RandAugment, _apply_op
 
+from .augment import AUG_POLICIES, PATHOLOGY_EXCLUDED_OPS, STAIN_STRONG, STAIN_WEAK, hed_jitter
 from .datasets import RawDataset
 
 
@@ -39,10 +43,18 @@ def _reflect(idx: torch.Tensor, size: int) -> torch.Tensor:
 class GPUAugment:
     def __init__(self, image_size: int, mean: Sequence[float], std: Sequence[float],
                  strong_aug: str = "randaugment", randaugment_n: int = 1, randaugment_m: int = 10,
-                 device: torch.device = torch.device("cpu"), cutout: bool = False, hflip: bool = True):
+                 device: torch.device = torch.device("cpu"), cutout: bool = False, hflip: bool = True,
+                 policy: str = "standard"):
         self.use_cutout, self.hflip = cutout, hflip
         if strong_aug not in ("randaugment", "none"):
             raise ValueError(f"Unknown strong_aug '{strong_aug}'")
+        if policy not in AUG_POLICIES:
+            raise ValueError(f"Unknown data.aug_policy '{policy}' (choose from {', '.join(AUG_POLICIES)})")
+        if policy == "pathology" and len(mean) != 3:
+            raise ValueError("data.aug_policy 'pathology' needs RGB images (stain jitter)")
+        self.policy = policy
+        self.rot90 = policy == "pathology" and hflip
+        self.stain_weak, self.stain_strong = (STAIN_WEAK, STAIN_STRONG) if policy == "pathology" else (0.0, 0.0)
         self.size, self.pad = image_size, max(2, image_size // 8)
         self.device = device
         self.mean = torch.tensor(mean, device=device).view(1, -1, 1, 1)
@@ -52,13 +64,26 @@ class GPUAugment:
         space = ra._augmentation_space(ra.num_magnitude_bins, (image_size, image_size))
         self.ops: List[tuple] = []          # (name, magnitude, signed)
         for name, (mags, signed) in space.items():
+            if policy == "pathology" and name in PATHOLOGY_EXCLUDED_OPS:
+                continue
             mag = float(mags[randaugment_m].item()) if mags.ndim > 0 else 0.0
             self.ops.append((name, mag, bool(signed)))
 
     # ------------------------------------------------------------ weak
+    def _rot90(self, x: torch.Tensor) -> torch.Tensor:
+        """Rotate every sample by its own random multiple of 90 degrees (square images)."""
+        k = torch.randint(4, (x.shape[0],), device=x.device).view(-1, 1, 1, 1)
+        out = x
+        for r in (1, 2, 3):
+            out = torch.where(k == r, torch.rot90(x, r, dims=(2, 3)), out)
+        return out
+
     def weak(self, x: torch.Tensor) -> torch.Tensor:
-        """uint8 (B, C, H, W) -> uint8, random flip + reflect-padded random crop per sample."""
+        """uint8 (B, C, H, W) -> uint8, random flip + reflect-padded random crop per sample
+        (``pathology``: also a random 90-degree rotation; stain jitter comes in the views)."""
         b, _, h, w = x.shape
+        if self.rot90:
+            x = self._rot90(x)
         if self.hflip:
             flip = torch.rand(b, device=x.device) < 0.5
             x = torch.where(flip.view(-1, 1, 1, 1), x.flip(-1), x)
@@ -120,10 +145,10 @@ class GPUAugment:
 
     # ---------------------------------------------------------- views
     def weak_view(self, x: torch.Tensor) -> torch.Tensor:
-        return self.normalize(self.weak(x))
+        return self.normalize(hed_jitter(self.weak(x), self.stain_weak))
 
     def strong_view(self, x: torch.Tensor) -> torch.Tensor:
-        x = self.weak(x)
+        x = hed_jitter(self.weak(x), self.stain_strong)
         if self.strong_aug == "randaugment":
             x = self.randaugment(x)
         x = self.normalize(x)

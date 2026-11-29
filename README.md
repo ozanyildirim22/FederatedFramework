@@ -12,7 +12,7 @@ ssfl/
 ├── data/                # ── Tier 1: Data Management Module
 │   ├── datasets.py      #   CIFAR-10, OrganAMNIST, PathMNIST, synthetic
 │   ├── partition.py     #   Partitioner: IID / Dirichlet(alpha) non-IID + labeled/unlabeled split
-│   ├── augment.py       #   Augmentation Factory: weak (flip+crop) / strong (RandAugment+Cutout)
+│   ├── augment.py       #   Augmentation Factory: weak (flip+crop) / strong (RandAugment+Cutout); pathology policy
 │   └── manager.py       #   DataManager: builds every client's labeled & unlabeled loaders
 ├── strategies/          # ── Tier 2: Client-Side Execution Module
 │   ├── base.py          #   Training Protocol Interface (epochs, backprop, FedProx term)
@@ -218,7 +218,11 @@ All presets follow the ADD: Dirichlet α = 1.0 (the grid also runs 0.1), 1,000 r
 weak + RandAugment (N = 1, M = 10). `data.cutout=true` adds Cutout, `data.split=stratified` keeps class
 proportions. Horizontal flips are **off for OrganAMNIST**: its classes include left and right
 femur, kidney and lung, and a flipped left kidney would keep the label "left" (`data.hflip=true|false`
-overrides; the run summary records what was used). Every evaluation reports Top-1 accuracy and macro-averaged precision, recall and F1
+overrides; the run summary records what was used). **PathMNIST uses `data.aug_policy=pathology`**:
+H&E tissue has no orientation and its test set comes from another clinical center, so both views add
+random 90° rotations, the weak view adds light H&E stain jitter and the strong view strong stain jitter
+(Tellez et al. 2019, HED-light 0.05 / HED-strong 0.2), and RandAugment leaves out Solarize, Posterize
+and Equalize. Every other preset uses `data.aug_policy=standard` (unchanged). Every evaluation reports Top-1 accuracy and macro-averaged precision, recall and F1
 (`test_precision`, `test_recall`, `test_f1`); the Results tab's thesis table also gives the relative
 ratio method / FedAvg (ADD Eq. 7).
 

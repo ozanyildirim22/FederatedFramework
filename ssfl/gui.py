@@ -176,7 +176,7 @@ FIELDS = [
     "data.dataset", "data.root", "data.image_size", "data.partitioner", "data.alpha",
     "data.labeled_ratio", "data.batch_size", "data.unlabeled_batch_ratio", "data.num_workers",
     "data.strong_aug", "data.augment_device", "data.randaugment_n", "data.randaugment_m", "data.cutout",
-    "data.split", "data.hflip", "data.holdout", "data.val_ratio", "data.test_ratio",
+    "data.split", "data.hflip", "data.aug_policy", "data.holdout", "data.val_ratio", "data.test_ratio",
     "model.name", "model.norm", "model.params",
     "strategy.local_epochs", "strategy.local_steps", "strategy.optimizer",
     "strategy.lr", "strategy.momentum", "strategy.weight_decay", "strategy.prox_mu",
@@ -739,7 +739,8 @@ def _run_card(r: Dict[str, Any]) -> str:
             ("Clients", f"{sv.num_clients} · {sv.client_fraction:g} per round"),
             ("Model", f"{html.escape(cfg.model.name)} ({html.escape(cfg.model.norm)})"),
             ("Training", f"lr {s.lr:g} · batch {d.batch_size} · seed {cfg.seed}"
-                         + (" · ⚡ Fast GPU" if fast else ""))]
+                         + (" · ⚡ Fast GPU" if fast else "")
+                         + (f" · {html.escape(d.aug_policy)} augmentation" if d.aug_policy != "standard" else ""))]
     if params:
         rows.append(("Params", params))
     done = len(hist)
@@ -1293,6 +1294,7 @@ def render_run_details(meta: Dict[str, Any], run_dir: Path) -> str:
                             "official split" + (f", {100 * data['val_ratio']:g}% of train held out for validation"
                                                 if data.get("val_ratio") else "")),
                            ("horizontal flip", {True: "on", False: "off"}.get(summ.get("hflip"), "on (not recorded)")),
+                           ("augmentation policy", data.get("aug_policy", "standard")),
                            ("augmentation on", data.get("augment_device", "cpu")),
                            ("DataLoader workers", summ.get("num_workers", data.get("num_workers")))])),
         ("🌐 Federation", _rows([("clients N", server.get("num_clients")), ("clients per round C", server.get("client_fraction")),
@@ -1898,6 +1900,10 @@ def build_app():
                                 hflip = gr.Dropdown(["auto", "on", "off"], value=v["data.hflip"],
                                                     label="Horizontal flip",
                                                     info="auto = off for OrganAMNIST (left/right organ classes)")
+                                aug_policy = gr.Dropdown(["standard", "pathology"], value=v["data.aug_policy"],
+                                                         label="Augmentation policy",
+                                                         info="pathology = H&E tissue (PathMNIST): 90° rotations, "
+                                                              "stain jitter, no Solarize / Posterize / Equalize")
                             with gr.Row():
                                 holdout = gr.Dropdown(["official", "resplit"], value=v["data.holdout"],
                                                       label="Test set",
@@ -2152,7 +2158,7 @@ def build_app():
         components = [name, seed, device, output_dir,
                       dataset, root, image_size, partitioner, alpha, labeled_ratio, batch_size,
                       unl_ratio, num_workers, strong_aug, augment_device, ra_n, ra_m, cutout, split, hflip,
-                      holdout, val_ratio, test_ratio,
+                      aug_policy, holdout, val_ratio, test_ratio,
                       model_name, norm, model_params,
                       local_epochs, local_steps, optimizer, lr, momentum, weight_decay,
                       prox_mu, grad_clip, precision, channels_last, cudnn_benchmark, compile_,

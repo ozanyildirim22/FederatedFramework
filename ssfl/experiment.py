@@ -364,6 +364,7 @@ class Experiment:
             "precision": self.server.precision,
             "augment_device": self.cfg.data.augment_device,
             "hflip": self.data.hflip,                 # resolved (auto = off for OrganAMNIST)
+            "aug_policy": self.cfg.data.aug_policy,
             "data_summary": self.data.summary(),
             "environment": self._env,
             "resumes": self._resumes,                 # times this run was continued from a checkpoint

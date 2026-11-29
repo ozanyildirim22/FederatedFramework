@@ -11,6 +11,8 @@ data:
   labeled_ratio: 0.05         # thesis: 0.05 and 0.2
   batch_size: 32
   unlabeled_batch_ratio: 7
+  aug_policy: pathology       # H&E tissue: 90° rotations + flips, stain jitter (Tellez et al. 2019),
+                              # no Solarize / Posterize / Equalize; the test set is from another center
 model:
   name: resnet18
   norm: gn
