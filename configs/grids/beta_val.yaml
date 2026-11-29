@@ -1,0 +1,48 @@
+# FedLabel β chosen by validation (handoff 3, next step 3).
+# The FedLabel paper's protocol (appendix A): pool all splits, re-divide 80% train / 5% validation /
+# 15% test, pick the β with the best validation accuracy and report the test accuracy at that round.
+# test1 settings (configs/*_fedlabel_test1.yaml), α = 0.1, 800 rounds, Fast GPU mode, seed 42.
+# OrganAMNIST first (≈ 1 h per run on the A100), then CIFAR-10 (≈ 3 h per run).
+#
+# These runs use a different test set from the official-test-set runs, so they get their own folder:
+#   python -m ssfl --grid configs/grids/beta_val.yaml --parallel 4 \
+#       --set output_dir=/content/drive/MyDrive/ssfl/runs_betaval data.root=/content/drive/MyDrive/ssfl/data
+#   python -m ssfl --grid configs/grids/beta_val.yaml --only organamnist     # OrganAMNIST only
+# GUI: Thesis grid tab, grid file beta_val.yaml, the same two overrides in the extra-overrides box.
+# Run names: <dataset>_fedlabel_l<ratio>_a0p1_val_b<β>, e.g. organamnist_fedlabel_l0p05_a0p1_val_b0p3.
+
+common:
+  data.holdout: resplit
+  data.val_ratio: 0.05
+  data.test_ratio: 0.15
+  server.eval_every: 5            # validation + test every 5 rounds (cheap on the A100)
+  data.augment_device: gpu        # Fast GPU mode
+  strategy.precision: bf16
+  strategy.cudnn_benchmark: true
+
+algorithms:
+  fedlabel:                       # test1 settings; β and τ / τ′ come from each experiment
+    lambda0: 1.0
+    lambda_u: 1.0
+    confidence: variance
+    selection: adaptive
+
+experiments:
+  # OrganAMNIST: τ = τ′ = 30
+  - {config: configs/organamnist_fedlabel_test1.yaml, tag: val_b0p3,
+     algorithm_params: {fedlabel: {beta: 0.3, sup_steps: 30, unsup_steps: 30}}}
+  - {config: configs/organamnist_fedlabel_test1.yaml, tag: val_b0p5,
+     algorithm_params: {fedlabel: {beta: 0.5, sup_steps: 30, unsup_steps: 30}}}
+  - {config: configs/organamnist_fedlabel_test1.yaml, tag: val_b0p7,
+     algorithm_params: {fedlabel: {beta: 0.7, sup_steps: 30, unsup_steps: 30}}}
+  - {config: configs/organamnist_fedlabel_test1.yaml, tag: val_b0p9,
+     algorithm_params: {fedlabel: {beta: 0.9, sup_steps: 30, unsup_steps: 30}}}
+  # CIFAR-10: τ = τ′ = 15
+  - {config: configs/cifar10_fedlabel_test1.yaml, tag: val_b0p3,
+     algorithm_params: {fedlabel: {beta: 0.3, sup_steps: 15, unsup_steps: 15}}}
+  - {config: configs/cifar10_fedlabel_test1.yaml, tag: val_b0p5,
+     algorithm_params: {fedlabel: {beta: 0.5, sup_steps: 15, unsup_steps: 15}}}
+  - {config: configs/cifar10_fedlabel_test1.yaml, tag: val_b0p7,
+     algorithm_params: {fedlabel: {beta: 0.7, sup_steps: 15, unsup_steps: 15}}}
+  - {config: configs/cifar10_fedlabel_test1.yaml, tag: val_b0p9,
+     algorithm_params: {fedlabel: {beta: 0.9, sup_steps: 15, unsup_steps: 15}}}
