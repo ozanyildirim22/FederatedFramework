@@ -1,7 +1,7 @@
 # Handoff 4 — this conversation (2026-11-29)
 
-Repository: https://github.com/ozanyildirim22/FederatedFramework, branch `main`, pushed up to `bd61caa`.
-Uncommitted: this file and the "Add to queue" feature (see section 1). All 136 tests pass (`python -m pytest -q tests`).
+Repository: https://github.com/ozanyildirim22/FederatedFramework, branch `main`, pushed up to `278c356`.
+Nothing is uncommitted. All 136 tests pass (`python -m pytest -q tests`).
 
 **Working rules from the user** (unchanged from handoff 3, plus what came up here)
 - Commit and push only when the user says so.
@@ -31,7 +31,7 @@ Uncommitted: this file and the "Add to queue" feature (see section 1). All 136 t
 | `3a3da55` | `data.aug_policy`: `standard` or `pathology`. **PathMNIST preset uses `pathology`**: random 90° rotations + flips, H&E stain jitter (Tellez 2019: weak 0.05, strong 0.2, in optical-density space), RandAugment without Solarize/Posterize/Equalize. CPU and GPU pipelines; `standard` is bit-identical to before. GUI dropdown; recorded in `summary.json`. Tests: `tests/test_augment.py`. No PathMNIST run with it yet. |
 | `bd61caa` | Live dashboard: "Runs shown" boxes (filter live charts + cards), one labelled card row per run, accuracy chart axis ranges (Round from/to, 0 = automatic; Accuracy from/to) + Reset axes. Results → Curves follows the run selection (`.change`, re-sent colour map). Downloads (run files, leaderboard CSV, LaTeX) are `data:` links (`download_link`), because Gradio's file links pointed at Colab's internal host (`http://gpu-…internal:8007/…`) and failed with "connection to server was lost"; run files download as `<run folder>_<file>`. |
 
-| uncommitted | **➕ Add to queue** (Experiment tab): puts the form's runs (one per ticked algorithm) into the *running* experiment job. A parallel job starts them as soon as a slot is free (`ParallelRunner.add`, refused once the runner has closed); a one-at-a-time job runs them after the current ones. Refused while pausing/stopping or for a grid job. Use it to keep every slot busy (e.g. add the next FedLabel run when FedAvg finishes). "Runs shown" keeps your choice; added runs appear ticked. Tests in `tests/test_parallel.py`. |
+| `278c356` | **➕ Add to queue** (Experiment tab): puts the form's runs (one per ticked algorithm) into the *running* experiment job. A parallel job starts them as soon as a slot is free (`ParallelRunner.add`, refused once the runner has closed); a one-at-a-time job runs them after the current ones. Refused while pausing/stopping or for a grid job. Use it to keep every slot busy (e.g. add the next FedLabel run when FedAvg finishes). "Runs shown" keeps your choice; added runs appear ticked. Tests in `tests/test_parallel.py`. |
 
 **The Colab GUI still runs build `317ab6e`**: `git pull` + restart the GUI cell (when nothing runs) to get
 the moving average, hover card, PathMNIST augmentation and the `bd61caa` changes.
