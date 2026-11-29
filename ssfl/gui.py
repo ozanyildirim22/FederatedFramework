@@ -423,10 +423,10 @@ class RunController:
         self.kind = kind
         self.parallel = getattr(self, "parallel", 1)
         self._runner = None
-        self.plan = [{"name": p[0], "cfg": p[1], "status": p[2], "history": [], "best": None,
-                      "out_dir": None, "error": None, "started": None, "ended": None,
-                      "resume": p[3] if len(p) > 3 else None}
-                     for p in plan]
+        self._accepting = False             # the running queue takes runs from add()
+        self._par_rows: List[Dict[str, Any]] = []
+        self._par_jobs: List[Any] = []
+        self.plan = [self._row(p) for p in plan]
         self.current = -1
         self.logs: List[str] = []
         self.state = "idle"     # idle | running | stopping | pausing | done | stopped | paused | error
@@ -434,9 +434,48 @@ class RunController:
         self.started = None
         self.version = 0
 
+    @staticmethod
+    def _row(p) -> Dict[str, Any]:
+        return {"name": p[0], "cfg": p[1], "status": p[2], "history": [], "best": None,
+                "out_dir": None, "error": None, "started": None, "ended": None,
+                "resume": p[3] if len(p) > 3 else None}
+
     @property
     def running(self) -> bool:
         return self.thread is not None and self.thread.is_alive()
+
+    def add(self, runs: Sequence[Tuple[str, ExperimentConfig]]) -> int:
+        """Append runs to the queue of the running experiment job. They start when a slot is
+        free (parallel job) or after the runs before them (one-at-a-time job). Returns how
+        many were added: 0 when nothing is running, or the job is a grid, pausing, stopping or
+        already finishing."""
+        if (not self.running or self.kind != "experiment" or self.stop_event.is_set()
+                or self.pause_event.is_set()):
+            return 0
+        added = 0
+        if self.parallel > 1:
+            from .parallel import Job
+            runner = self._runner
+            for name, cfg in runs:
+                job = Job(name, cfg)
+                if runner is None or not runner.add(job):    # outside self.lock: the runner logs
+                    break
+                with self.lock:
+                    row = self._row((name, cfg, "queued"))
+                    self.plan.append(row)
+                    self._par_rows.append(row)
+                    self._par_jobs.append(job)
+                    self.version += 1
+                added += 1
+        else:
+            with self.lock:
+                if self._accepting:
+                    self.plan.extend(self._row((n, c, "queued")) for n, c in runs)
+                    added = len(runs)
+                    self.version += 1
+        if added:
+            self._log(f"➕ added to the queue: {', '.join(n for n, _ in runs[:added])}")
+        return added
 
     def start(self, plan: Sequence[Tuple[str, ExperimentConfig, str]], kind: str, parallel: int = 1) -> None:
         """``parallel > 1``: that many runs at the same time, each in its own process
@@ -447,6 +486,7 @@ class RunController:
             self._reset(plan, kind)
             self.parallel = max(1, int(parallel or 1))
             self._runner = None
+            self._accepting = True
             self.state, self.started = "running", time.time()
         self.stop_event.clear()
         self.pause_event.clear()
@@ -492,11 +532,15 @@ class RunController:
         from .experiment import Experiment
 
         errors = 0
-        for i, run in enumerate(self.plan):
-            if run["status"] != "queued":
-                continue
-            if self.stop_event.is_set():
-                break
+        while True:
+            # the next queued run, looked up under the lock so a run added meanwhile (add())
+            # is either picked up here or refused, never left waiting
+            with self.lock:
+                i = next((k for k, r in enumerate(self.plan) if r["status"] == "queued"), None)
+                if i is None or self.stop_event.is_set():
+                    self._accepting = False
+                    break
+                run = self.plan[i]
             root = run["cfg"].data.root
             size0 = _dir_size(root)
             with self.lock:
@@ -564,6 +608,7 @@ class RunController:
                     run["status"], run["error"], run["ended"] = "error", tb, time.time()
                 self._log(f"✗ {run['name']} failed:\n{tb}")
         with self.lock:
+            self._accepting = False
             if self.stop_event.is_set():
                 self.state, self.message = "stopped", "Stopped by user."
             elif self.state == "paused":
@@ -588,6 +633,7 @@ class RunController:
         runner = ParallelRunner(jobs, self.parallel, log=self._log, cwd=os.getcwd())
         with self.lock:
             self._runner = runner
+            self._par_rows, self._par_jobs = rows, jobs     # add() appends to both (on_update zips them)
             self.message = (f"Starting {min(self.parallel, len(jobs))} of {len(jobs)} runs in parallel "
                             "(each in its own process) …")
             self.version += 1
@@ -623,6 +669,7 @@ class RunController:
             runner.run(on_update)
         except Exception:  # noqa: BLE001 - show any error in the UI
             self._log(traceback.format_exc())
+        runner.closed = True                          # also after an error: add() refuses from now on
         with self.lock:
             st = [r["status"] for r in rows]
             if self.stop_event.is_set():
@@ -980,10 +1027,12 @@ LIVE_VIEW: Dict[str, Any] = {"smooth": 50, "only": False, "runs": None, "runs_fo
 def live_rows(snap) -> List[Dict[str, Any]]:
     """Plan rows shown in the live charts and cards."""
     plan = snap["plan"]
-    if (len(plan) <= 1 or LIVE_VIEW.get("runs") is None
-            or LIVE_VIEW.get("runs_for") != tuple(r["name"] for r in plan)):
-        return list(plan)
-    return [r for r in plan if r["name"] in LIVE_VIEW["runs"]]
+    names = tuple(r["name"] for r in plan)
+    sel_for = tuple(LIVE_VIEW.get("runs_for") or ())
+    if len(plan) <= 1 or LIVE_VIEW.get("runs") is None or not sel_for or names[:len(sel_for)] != sel_for:
+        return list(plan)                            # nothing picked, or picked for another job
+    keep = set(LIVE_VIEW["runs"]) | set(names[len(sel_for):])     # runs added to the queue later: shown
+    return [r for r in plan if r["name"] in keep]
 
 
 def live_run_choices(snap) -> Dict[str, Any]:
@@ -2078,6 +2127,7 @@ def build_app():
                     with gr.Column(scale=7, min_width=480):
                         with gr.Row():
                             run_btn = gr.Button("🚀  Launch", variant="primary", elem_classes="launch", scale=3)
+                            queue_btn = gr.Button("➕  Add to queue", scale=1)
                             pause_btn = gr.Button("⏸  Pause", scale=1)
                             resume_btn = gr.Button("⏯  Resume", scale=1)
                             stop_btn = gr.Button("■  Stop", variant="stop", scale=1)
@@ -2543,6 +2593,29 @@ def build_app():
 
         run_btn.click(on_run, cfg_inputs + [parallel_n], [notice, dash_tabs] + exp_outputs,
                       show_progress="hidden")
+
+        def on_add_queue(*vals):
+            """Put the form's runs (one per ticked algorithm) into the running job's queue: a
+            parallel job starts them as soon as a slot is free, so the GPU is not left with
+            one run while more experiments wait."""
+            if not ctrl.running:
+                return warn("Nothing is running — press 🚀 Launch to start these runs.")
+            if ctrl.kind != "experiment":
+                return warn("A grid is running — runs can only be added to an Experiment job.")
+            try:
+                cfgs = _configs(*vals)
+            except Exception as e:  # noqa: BLE001
+                return warn(e)
+            n = ctrl.add([(c.name, c) for c in cfgs])
+            if not n:
+                return warn("The running job is pausing, stopping or finishing — nothing was added. "
+                            "Launch these runs when it has ended.")
+            names = ", ".join(f"`{c.name}`" for c in cfgs[:n])
+            how = (f"they start as soon as one of the {ctrl.parallel} parallel slots is free"
+                   if ctrl.parallel > 1 else "they start after the runs before them")
+            return gr.update(value=f"➕ Added {n} run(s) to the queue: {names} — {how}.", visible=True)
+
+        queue_btn.click(on_add_queue, cfg_inputs, notice, show_progress="hidden")
 
         def on_stop():
             if speed.stop():

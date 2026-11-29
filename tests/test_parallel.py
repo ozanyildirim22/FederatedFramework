@@ -96,3 +96,39 @@ def test_gui_controller_runs_the_queue_in_parallel(tmp_path):
     assert [r["status"] for r in snap["plan"]] == ["done", "done"]
     assert all(len(r["history"]) == 3 and r["best"] is not None for r in snap["plan"])
     assert "Finished" in gui.render_status(snap)
+
+
+def test_runner_add_job_while_running(tmp_path):
+    """A job added while the runner works starts when a slot is free; after the end add() refuses."""
+    first = Job("a", cfg_for(tmp_path, "a", **{"server.rounds": 6}))
+    runner = ParallelRunner([first], max_parallel=2, log=lambda m: None, poll_s=0.2)
+    added = []
+
+    def on_update(r):
+        if not added and first.history:                    # "a" is training: add "b"
+            added.append(r.add(Job("b", cfg_for(tmp_path, "b"))))
+    runner.run(on_update)
+    assert added == [True]
+    assert [j.status for j in runner.jobs] == ["done", "done"]
+    assert runner.closed and not runner.add(Job("c", cfg_for(tmp_path, "c")))
+
+
+@pytest.mark.parametrize("parallel", [1, 2])
+def test_gui_controller_add_to_queue(tmp_path, parallel):
+    gui = pytest.importorskip("ssfl.gui")
+    ctrl = gui.RunController()
+    assert ctrl.add([("z", cfg_for(tmp_path, "z"))]) == 0          # nothing running
+    first = cfg_for(tmp_path, "x", **{"server.rounds": 8})
+    ctrl.start([(first.name, first, "queued")], "experiment", parallel=parallel)
+    deadline = time.time() + 120
+    while not ctrl.snapshot()["plan"][0]["history"] and time.time() < deadline:
+        time.sleep(0.1)                                     # wait until "x" trains
+    extra = [cfg_for(tmp_path, n) for n in ("y", "w")]
+    assert ctrl.add([(c.name, c) for c in extra]) == 2
+    ctrl.thread.join(300)
+    snap = ctrl.snapshot()
+    assert snap["state"] == "done", "\n".join(snap["logs"][-20:])
+    assert [(r["name"], r["status"]) for r in snap["plan"]] == [("x", "done"), ("y", "done"), ("w", "done")]
+    assert all(r["best"] is not None for r in snap["plan"])
+    assert ctrl.add([("v", cfg_for(tmp_path, "v"))]) == 0          # the job has ended
+    assert any("added to the queue: y, w" in m for m in snap["logs"])

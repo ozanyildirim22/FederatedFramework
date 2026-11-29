@@ -102,6 +102,8 @@ class ParallelRunner:
         self.cwd = cwd or os.getcwd()
         self.pausing = False
         self.stopping = False
+        self.closed = False                 # run() has ended; add() refuses new jobs
+        self._prepared: set = set()
         self._lock = threading.Lock()
 
     # ----------------------------------------------------------- control
@@ -121,6 +123,18 @@ class ParallelRunner:
             self.stopping = True
             for j in self.running():
                 self._touch(j, STOP_FILE)
+
+    def add(self, job: Job) -> bool:
+        """Append a job to the running queue; it starts when a slot is free. False when the
+        runner is pausing, stopping or has already finished (the job is not added)."""
+        if self.closed or self.pausing or self.stopping:
+            return False
+        self._prepare_data([job])                    # outside the lock: may download
+        with self._lock:
+            if self.closed or self.pausing or self.stopping:
+                return False
+            self.jobs.append(job)
+            return True
 
     @staticmethod
     def _touch(job: Job, name: str) -> None:
@@ -144,9 +158,11 @@ class ParallelRunner:
                 self._poll(j)
             if on_update:
                 on_update(self)
-            idle = not self.running()
-            if idle and (self.pausing or self.stopping or not any(j.status == "queued" for j in self.jobs)):
-                break
+            with self._lock:                         # decided together with add(): no job is lost
+                idle = not self.running()
+                if idle and (self.pausing or self.stopping or not any(j.status == "queued" for j in self.jobs)):
+                    self.closed = True
+                    break
             time.sleep(self.poll_s)
         for j in self.jobs:                             # never started
             if j.status == "queued":
@@ -160,12 +176,12 @@ class ParallelRunner:
             on_update(self)
         return self.jobs
 
-    def _prepare_data(self) -> None:
+    def _prepare_data(self, jobs: Optional[List[Job]] = None) -> None:
         """Download every dataset once here, so parallel children never download the same
-        files at the same time."""
+        files at the same time (``jobs``: only these, e.g. a job added while running)."""
         from .registry import DATASETS
-        seen = set()
-        for j in self.jobs:
+        seen = self._prepared
+        for j in (self.jobs if jobs is None else jobs):
             d = j.cfg.data
             key = (d.dataset, str(d.root), getattr(d, "image_size", None))
             if j.status != "queued" or d.dataset == "synthetic" or key in seen:

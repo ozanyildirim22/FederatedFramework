@@ -167,6 +167,9 @@ def test_gui_live_view_runs_and_axes():
         assert set(gui._live_acc(snap)["run"]) == {"FedAvg"}
         kp = gui.render_kpis(snap)
         assert kp.count('class="kpi-run"') == 1 and "FedAvg" in kp and "FedLabel" not in kp
+        # a run added to the queue later is shown; the unticked FedLabel stays hidden
+        grown = dict(snap, plan=plan + [dict(plan[0], name="c_added")])
+        assert [r["name"] for r in gui.live_rows(grown)] == ["c_fedavg", "c_added"]
         # a selection made for another job does not hide this job's runs
         gui.LIVE_VIEW.update(runs_for=("old_run",))
         assert len(gui.live_rows(snap)) == 2
