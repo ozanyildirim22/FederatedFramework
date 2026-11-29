@@ -808,17 +808,60 @@ ALGO_COLORS = {"FedAvg": "#64748b", "FedProx": "#0ea5e9", "FedMatch": "#10b981",
                "FedLabel": "#8b5cf6", "FixMatch": "#ec4899", "UDA": "#e11d48", "Pseudo-Label": "#14b8a6", "Supervised": "#78716c"}
 
 
+#: Suffix of a moving-average series (``"FedLabel · avg 50"``), see :func:`smooth_frame`.
+AVG_TAG = re.compile(r" · avg \d+$")
+#: Choices of the "Moving average" dropdowns (label, window in rounds; 0 = off).
+SMOOTH_CHOICES = [("off", 0), ("10 rounds", 10), ("25 rounds", 25), ("50 rounds", 50), ("100 rounds", 100)]
+
+
+def _pale(hex_color: str, keep: float = 0.4) -> str:
+    """``hex_color`` mixed with white (``keep`` = share of the colour that stays)."""
+    h = hex_color.lstrip("#")
+    rgb = [int(h[i:i + 2], 16) for i in (0, 2, 4)]
+    return "#" + "".join(f"{round(255 - (255 - c) * keep):02x}" for c in rgb)
+
+
 def color_map(df: pd.DataFrame, col: str) -> Dict[str, str]:
     """Stable colour per series: algorithms keep their own colour, other series
-    take the palette in order of appearance."""
-    out, i = {}, 0
-    for v in dict.fromkeys(df[col].tolist()) if col in df else []:
-        if v in ALGO_COLORS:
-            out[v] = ALGO_COLORS[v]
-        else:
-            out[v] = PALETTE[i % len(PALETTE)]
-            i += 1
+    take the palette in order of appearance. A moving-average series takes the colour of
+    its run, and the raw series of a run that has one is drawn pale behind it."""
+    names = list(dict.fromkeys(df[col].tolist())) if col in df else []
+    averaged = {AVG_TAG.sub("", v) for v in names if AVG_TAG.search(v)}
+    base_color, i = {}, 0
+    for v in names:
+        b = AVG_TAG.sub("", v)
+        if b not in base_color:
+            if b in ALGO_COLORS:
+                base_color[b] = ALGO_COLORS[b]
+            else:
+                base_color[b] = PALETTE[i % len(PALETTE)]
+                i += 1
+    out = {}
+    for v in names:
+        c = base_color[AVG_TAG.sub("", v)]
+        out[v] = _pale(c) if (v in averaged and not AVG_TAG.search(v)) else c
     return out
+
+
+def smooth_frame(df: pd.DataFrame, window: int, group: str = "run", only: bool = False) -> pd.DataFrame:
+    """Add a moving average to every series of a long-format frame (``round``, ``value``,
+    ``group``): at round r, the mean of the values from rounds r - window + 1 .. r (trailing,
+    so the line never uses later rounds; any evaluation interval works). The new series are
+    named ``"<series> · avg <window>"``. ``only`` drops the raw series. ``window`` <= 1: unchanged."""
+    window = int(window or 0)
+    if window <= 1 or df.empty:
+        return df
+    parts = [] if only else [df]
+    for name, g in df.groupby(group, sort=False):
+        g = g.sort_values("round")
+        r = g["round"].to_numpy()
+        csum = np.concatenate([[0.0], np.cumsum(g["value"].to_numpy(dtype="float64"))])
+        hi = np.arange(1, len(r) + 1)
+        lo = np.searchsorted(r, r - window, side="right")
+        parts.append(pd.DataFrame({"round": r, "value": (csum[hi] - csum[lo]) / (hi - lo),
+                                   group: f"{name} · avg {window}"}))
+    out = pd.concat(parts, ignore_index=True)
+    return out.astype({"round": "int64", "value": "float64", group: "str"})
 
 
 def plot_update(df: pd.DataFrame, col: str = "run", **extra):
@@ -844,6 +887,15 @@ def _long_frame(snap, metric: str, label_by_algo: bool = True) -> pd.DataFrame:
             if metric in rec and rec[metric] == rec[metric]:
                 rows.append({"round": int(rec["round"]), "value": float(rec[metric]), "run": name})
     return _typed(rows)
+
+
+#: Moving average shown in the live accuracy chart (one GUI process = one user: a plain dict,
+#: so the streaming updates and the dropdown agree).
+LIVE_VIEW: Dict[str, Any] = {"smooth": 50, "only": False}
+
+
+def _live_acc(snap) -> pd.DataFrame:
+    return smooth_frame(_long_frame(snap, "test_acc"), LIVE_VIEW["smooth"], only=LIVE_VIEW["only"])
 
 
 def _pl_frame(snap) -> pd.DataFrame:
@@ -1879,7 +1931,14 @@ def build_app():
                         kpis = gr.HTML(render_kpis(ctrl.snapshot()))
                         with gr.Tabs() as dash_tabs:
                             with gr.Tab("📈  Live charts", id="charts"):
-                                acc_plot = gr.LinePlot(_long_frame(ctrl.snapshot(), "test_acc"), x="round",
+                                with gr.Row():
+                                    live_smooth = gr.Dropdown(SMOOTH_CHOICES, value=LIVE_VIEW["smooth"],
+                                                              label="Moving average of the test accuracy",
+                                                              info="mean of the last N rounds, drawn over the "
+                                                                   "pale per-round values (as in paper figures)",
+                                                              scale=2)
+                                    live_only = gr.Checkbox(LIVE_VIEW["only"], label="Average only", scale=1)
+                                acc_plot = gr.LinePlot(_live_acc(ctrl.snapshot()), x="round",
                                                        y="value", color="run", title="Test accuracy",
                                                        y_title="accuracy", y_lim=[0, 1], height=300,
                                                        color_title="algorithm")
@@ -1986,8 +2045,12 @@ def build_app():
                             dl_run_metrics = gr.DownloadButton("⬇  metrics.csv", value=None)
                             dl_run_summary = gr.DownloadButton("⬇  summary.json", value=None)
                     with gr.Tab("📈  Curves", id="curves"):
-                        run_select = gr.Dropdown([], value=[], multiselect=True,
-                                                 label="Runs to plot (top 5 are pre-selected)")
+                        with gr.Row():
+                            run_select = gr.Dropdown([], value=[], multiselect=True,
+                                                     label="Runs to plot (top 5 are pre-selected)", scale=4)
+                            curve_smooth = gr.Dropdown(SMOOTH_CHOICES, value=50, label="Moving average",
+                                                       info="mean of the last N rounds", scale=1)
+                            curve_only = gr.Checkbox(False, label="Average only", scale=1)
                         curve_plot = gr.LinePlot(_typed([]), x="round",
                                                  y="value", color="run", height=380)
                     with gr.Tab("🎓  Thesis table", id="thesis"):
@@ -2193,11 +2256,18 @@ def build_app():
 
         # ---------------------------------------------------- live dashboard
         def exp_view(snap):
-            return (render_status(snap), render_kpis(snap), plot_update(_long_frame(snap, "test_acc")),
+            return (render_status(snap), render_kpis(snap), plot_update(_live_acc(snap)),
                     plot_update(_long_frame(snap, "train_loss")), plot_update(_pl_frame(snap), "series"),
                     "\n".join(snap["logs"][-400:]), _metrics_table(snap))
 
         exp_outputs = [status, kpis, acc_plot, loss_plot, pl_plot, log, metrics]
+
+        def on_live_smooth(n, only):
+            LIVE_VIEW["smooth"], LIVE_VIEW["only"] = int(n or 0), bool(only)
+            return plot_update(_live_acc(ctrl.snapshot()))
+
+        live_smooth.input(on_live_smooth, [live_smooth, live_only], acc_plot)
+        live_only.input(on_live_smooth, [live_smooth, live_only], acc_plot)
 
         def stream(view, kind):
             """Push a full update whenever the job changes, and refresh only the status
@@ -2444,7 +2514,8 @@ def build_app():
             yield from stream(grid_view, "grid")
 
         # ------------------------------------------------------------ results
-        def on_results(d, ds_filter, algo_filter, metric_key, value_key="acc", keep_selection=None):
+        def on_results(d, ds_filter, algo_filter, metric_key, value_key="acc", smooth=0, only=False,
+                       keep_selection=None):
             runs = scan_runs(d)
             datasets = sorted({r["dataset"] for r in runs})
             algos_found = sorted({r["variant"] for r in runs})
@@ -2472,12 +2543,13 @@ def build_app():
                   + _kpi("Algorithms", str(len({r['variant'] for r in sel})), "", "a4") + "</div>")
             return (gr.update(choices=datasets), gr.update(choices=algos_found),
                     gr.update(choices=names, value=chosen), board_df, thesis_display(thesis_df),
-                    str(csv_path), str(tex_path), latex, kp, plot_update(run_curves(d, chosen, metric_key),
-                                                                 y_title=METRIC_LABELS.get(metric_key, metric_key)),
+                    str(csv_path), str(tex_path), latex, kp,
+                    plot_update(smooth_frame(run_curves(d, chosen, metric_key), smooth, only=only),
+                                y_title=METRIC_LABELS.get(metric_key, metric_key)),
                     board_order(sel), gr.update(choices=run_choices(sel)),
                     gr.update(choices=clear_choices(d)))
 
-        res_inputs = [runs_dir, f_dataset, f_algo, metric, thesis_value]
+        res_inputs = [runs_dir, f_dataset, f_algo, metric, thesis_value, curve_smooth, curve_only]
         res_outputs = [f_dataset, f_algo, run_select, board, thesis, dl_csv, dl_tex, latex_view, res_kpis,
                        curve_plot, board_runs, detail_pick, clear_pick]
 
@@ -2573,11 +2645,13 @@ def build_app():
         f_dataset.input(on_results, res_inputs, res_outputs)
         f_algo.input(on_results, res_inputs, res_outputs)
         thesis_value.input(on_results, res_inputs, res_outputs)
-        def on_curves(d, names, m):
-            return plot_update(run_curves(d, names, m), y_title=METRIC_LABELS.get(m, m))
+        def on_curves(d, names, m, smooth=0, only=False):
+            return plot_update(smooth_frame(run_curves(d, names, m), smooth, only=only),
+                               y_title=METRIC_LABELS.get(m, m))
 
-        run_select.input(on_curves, [runs_dir, run_select, metric], curve_plot)
-        metric.input(on_curves, [runs_dir, run_select, metric], curve_plot)
+        curve_inputs = [runs_dir, run_select, metric, curve_smooth, curve_only]
+        for comp in (run_select, metric, curve_smooth, curve_only):
+            comp.input(on_curves, curve_inputs, curve_plot)
 
         # --------------------------------------------------------------- load
         app.load(show_yaml, cfg_inputs, yaml_view)

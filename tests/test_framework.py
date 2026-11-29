@@ -96,6 +96,33 @@ def test_gui_config_roundtrip_and_build():
     assert gui.to_latex(gui.thesis_table([])).startswith("%")
 
 
+def test_gui_moving_average_curves():
+    pytest.importorskip("gradio")
+    from ssfl import gui
+    # one run evaluated every round, one every 5 rounds
+    rows = [{"round": r, "value": float(r % 2), "run": "FedLabel"} for r in range(1, 11)]
+    rows += [{"round": r, "value": r / 100, "run": "x"} for r in (5, 10, 15, 20)]
+    df = gui._typed(rows)
+    assert gui.smooth_frame(df, 0) is df and gui.smooth_frame(df, 1) is df
+    out = gui.smooth_frame(df, 4)
+    assert len(out) == 2 * len(df)                        # raw + averaged series
+    avg = out[out["run"] == "FedLabel · avg 4"].set_index("round")["value"]
+    assert avg[1] == 1.0 and avg[2] == 0.5 and avg[4] == 0.5 and avg[10] == 0.5   # rounds 7..10
+    # sparse evaluation: rounds 11..20 hold evaluations 15 and 20; rounds 1..10 hold 5 and 10
+    sparse = gui.smooth_frame(df, 10)
+    s = sparse[sparse["run"] == "x · avg 10"].set_index("round")["value"]
+    assert s[20] == pytest.approx(0.175) and s[10] == pytest.approx(0.075)
+    only = gui.smooth_frame(df, 4, only=True)
+    assert set(only["run"]) == {"FedLabel · avg 4", "x · avg 4"}
+    assert str(only["value"].dtype) == "float64" and str(only["round"].dtype) == "int64"
+    # the average keeps the algorithm colour, the raw series goes pale
+    cmap = gui.color_map(out, "run")
+    assert cmap["FedLabel · avg 4"] == gui.ALGO_COLORS["FedLabel"] != cmap["FedLabel"]
+    assert cmap["x · avg 4"] == gui.PALETTE[0] and cmap["x"] == gui._pale(gui.PALETTE[0])
+    assert gui.color_map(df, "run")["FedLabel"] == gui.ALGO_COLORS["FedLabel"]   # no average: unchanged
+    assert gui._pale("#000000", 0.4) == "#999999"
+
+
 # ------------------------------------------------------------ new algorithms
 @pytest.mark.parametrize("strategy", ["fedavg", "fedprox", "fedmatch", "fedtrinet"])
 def test_baselines_and_ssfl_algorithms_run(tmp_path, strategy):
