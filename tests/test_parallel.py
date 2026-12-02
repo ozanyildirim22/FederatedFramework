@@ -132,3 +132,23 @@ def test_gui_controller_add_to_queue(tmp_path, parallel):
     assert all(r["best"] is not None for r in snap["plan"])
     assert ctrl.add([("v", cfg_for(tmp_path, "v"))]) == 0          # the job has ended
     assert any("added to the queue: y, w" in m for m in snap["logs"])
+
+
+def test_parallel_eta_uses_each_runs_own_speed():
+    """FedLabel (10 s/round) beside FedAvg (1 s/round), 2 slots, one FedLabel queued: the queued
+    run takes FedAvg's slot when it frees (after 10 s) and needs 100 × 10 s -> ETA 1010 s."""
+    gui = pytest.importorskip("ssfl.gui")
+    from ssfl.config import ExperimentConfig
+
+    def row(algo, status, done, s):
+        cfg = ExperimentConfig()
+        cfg.strategy.name, cfg.server.rounds = algo, 100
+        return {"name": f"{algo}-{status}", "cfg": cfg, "status": status,
+                "history": [{"round": i + 1, "time_s": s} for i in range(done)]}
+
+    plan = [row("fedlabel", "running", 50, 10.0), row("supervised", "running", 90, 1.0),
+            row("fedlabel", "queued", 0, 0.0)]
+    assert gui._parallel_eta(plan, 2) == pytest.approx(1010.0)
+    assert gui._parallel_eta(plan[:2], 2) == pytest.approx(500.0)     # the slower run decides
+    snap = {"plan": plan, "current": 0, "state": "running", "parallel": 2}
+    assert gui._eta(snap) == pytest.approx(1010.0)

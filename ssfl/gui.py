@@ -745,15 +745,8 @@ def _eta(snap) -> Optional[float]:
         return None
     run = plan[cur]
     par = snap.get("parallel", 1) or 1
-    if par > 1:                         # remaining work of all runs, spread over the parallel slots
-        speeds = [float(np.mean([h.get("time_s", 0) for h in r["history"][-5:]]))
-                  for r in plan if r["status"] == "running" and r["history"]]
-        if not speeds:
-            return None
-        per_round = float(np.mean(speeds))
-        left = sum(max(0, r["cfg"].server.rounds - len(r["history"])) for r in plan
-                   if r["status"] in ("running", "queued"))
-        return per_round * left / min(par, max(1, sum(r["status"] in ("running", "queued") for r in plan)))
+    if par > 1:
+        return _parallel_eta(plan, par)
     times = [r.get("time_s", 0) for r in run["history"][-5:]]
     if not times:
         return None
@@ -761,6 +754,41 @@ def _eta(snap) -> Optional[float]:
     remaining = run["cfg"].server.rounds - len(run["history"])
     remaining += sum(r["cfg"].server.rounds for r in plan[cur + 1:] if r["status"] == "queued")
     return per_round * remaining
+
+
+def _parallel_eta(plan, par: int) -> Optional[float]:
+    """Time until a parallel job ends: each running run needs its own remaining rounds × its
+    own s/round; queued runs then take the slot that frees first, in queue order. A queued
+    run's speed is that of a measured run with the same algorithm (and model), else of any
+    measured run with the same algorithm, else the mean of all measured runs."""
+    def per_round(r):
+        t = [h.get("time_s", 0) for h in r["history"][-5:]]
+        return float(np.mean(t)) if t else None
+
+    measured = [(r, per_round(r)) for r in plan if r["status"] in ("running", "done") and r["history"]]
+    measured = [(r, s) for r, s in measured if s]
+    if not measured:
+        return None
+
+    def speed(r):
+        own = per_round(r) if r["status"] == "running" else None
+        if own:
+            return own
+        for same in (lambda m: (m["cfg"].strategy.name, m["cfg"].model.name),
+                     lambda m: m["cfg"].strategy.name):
+            match = [s for m, s in measured if same(m) == same(r)]
+            if match:
+                return float(np.mean(match))
+        return float(np.mean([s for _, s in measured]))
+
+    left = lambda r: max(0, r["cfg"].server.rounds - len(r["history"]))
+    slots = sorted(speed(r) * left(r) for r in plan if r["status"] == "running")[:par]
+    slots += [0.0] * (par - len(slots))
+    for r in plan:
+        if r["status"] == "queued":
+            slots.sort()
+            slots[0] += speed(r) * left(r)
+    return max(slots)
 
 
 #: Short names of strategy parameters in the run card (others are shown as they are).
@@ -1069,7 +1097,8 @@ def curve_update(runs_dir, names, metric, smooth=0, only=False, x0=0, x1=0, y0=0
     # an empty colour map would keep the old legend; the zero-width key resets it
     cmap = color_map(df, "run") or {"​": "#000000"}
     import gradio as gr
-    return df, gr.update(value=df, color_map=cmap, x_lim=x_lim, y_lim=y_lim,
+    # no run picked: hide the chart, the only way that reliably drops the old legend
+    return df, gr.update(value=df, color_map=cmap, x_lim=x_lim, y_lim=y_lim, visible=bool(names),
                          y_title=METRIC_LABELS.get(metric, metric))
 
 
