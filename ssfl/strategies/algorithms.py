@@ -202,11 +202,13 @@ class FedLabel(Strategy):
     ``max softmax(s*) > beta`` are kept. If fewer than two samples are kept, the step is
     skipped (no update). Otherwise ``w_U`` sees only the kept samples' strong view:
 
-        loss = lambda_u * CE(w_U(strong), y_hat)                    (mean over kept samples)
-             + mean over kept samples with argmax s_bar = y_hat of
-               lambda_k * KL(softmax(s_bar) || softmax(w_U(strong)))
+        loss = 1/b * sum over the b samples of the unlabeled batch of
+               [ lambda_u * CE(w_U(strong), y_hat) * 1(kept)
+                 + lambda_k * KL(softmax(s_bar) || softmax(w_U(strong))) * 1(kept, argmax s_bar = y_hat) ]
 
-    with ``lambda_k = lambda0 * clamp(h(s_bar) / h(s*), 0, 1)``.
+    with ``lambda_k = lambda0 * clamp(h(s_bar) / h(s*), 0, 1)``. This is the paper's eq. (8)-(9):
+    discarded samples add zero but still count in b. ``unsup_reduction: kept`` gives the earlier
+    behaviour: CE averaged over the kept samples only, KL over the agreeing samples only.
 
     **Stage 3 - merging.** Parameters: ``dw = dw_L + dw_U``. Floating-point buffers (BatchNorm
     running statistics): the mean of the two deltas if ``w_U`` was updated, else ``dw_L``.
@@ -226,6 +228,8 @@ class FedLabel(Strategy):
     weight_by_used  r_k as above; False = the server's ``weight_by`` (dataset size).
     confidence    h(.): ``variance`` | ``entropy`` | ``max_prob`` (see :func:`fedlabel_confidence`).
     selection     ``adaptive`` (FedLabel) | ``local`` | ``global`` (ablations: always one model).
+    unsup_reduction  ``batch`` (paper eq. 8-9, divide by the unlabeled batch size) | ``kept`` (earlier
+                  code: mean over kept / agreeing samples, larger steps when few samples pass beta).
 
     Older parameter names (``tau``, ``lambda_kl``) are still accepted; ``kl_direction``,
     ``local_warmup_steps`` and ``temperature`` are ignored.
@@ -239,7 +243,7 @@ class FedLabel(Strategy):
                  sup_epochs: Optional[int] = None, unsup_epochs: Optional[int] = None,
                  confidence: str = "variance", selection: str = "adaptive",
                  sup_steps: Optional[int] = None, unsup_steps: Optional[int] = None,
-                 weight_by_used: bool = True, **params):
+                 weight_by_used: bool = True, unsup_reduction: str = "batch", **params):
         beta = params.pop("tau", beta)                       # older configs
         lambda0 = params.pop("lambda_kl", lambda0)
         for old in self.retired_params:
@@ -247,6 +251,9 @@ class FedLabel(Strategy):
         super().__init__(cfg, num_classes, **params)
         if selection not in ("adaptive", "local", "global"):
             raise ValueError(f"Unknown selection '{selection}'")
+        if unsup_reduction not in ("batch", "kept"):
+            raise ValueError(f"Unknown unsup_reduction '{unsup_reduction}' (batch | kept)")
+        self.unsup_reduction = unsup_reduction
         fedlabel_confidence(torch.zeros(1, 2), confidence)   # validates the name
         self.beta, self.lambda0, self.lambda_u = float(beta), float(lambda0), float(lambda_u)
         self.sup_epochs, self.unsup_epochs = sup_epochs, unsup_epochs
@@ -313,7 +320,10 @@ class FedLabel(Strategy):
 
         pseudo_k, s_bar_k = pseudo[kept], s_bar[kept]
         logits_u = model(u_s[kept]).float()                  # strong view of the kept samples only
-        loss_ce = F.cross_entropy(logits_u, pseudo_k)
+        per_batch = self.unsup_reduction == "batch"
+        b = u_w.size(0)
+        ce_each = F.cross_entropy(logits_u, pseudo_k, reduction="none")
+        loss_ce = ce_each.sum() / b if per_batch else ce_each.mean()
 
         agree = s_bar_k.argmax(dim=-1) == pseudo_k
         loss_kl, lam_mean = zero, zero
@@ -323,7 +333,7 @@ class FedLabel(Strategy):
             ratio = h_bar[kept][agree] / h_sel[kept][agree].clamp_min(1e-6)
             lam = self.lambda0 * ratio.clamp(0.0, 1.0)
             kl_each = F.kl_div(log_p_u, log_p_bar, reduction="none", log_target=True).sum(dim=-1)
-            loss_kl = (lam * kl_each).mean()
+            loss_kl = (lam * kl_each).sum() / b if per_batch else (lam * kl_each).mean()
             lam_mean = lam.mean()
         loss = self.lambda_u * loss_ce + loss_kl
         if not torch.isfinite(loss):
