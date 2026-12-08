@@ -1,0 +1,53 @@
+# Calibration against the FedLabel paper (handoff 6).
+#
+# Why: the paper's curves (digitised from Fig. 4-6) rise fast and then go flat, e.g. CIFAR-10 α 0.1
+# FedAvg (100 %) ≈ 39 % at round 100 and ≈ 43 % from round 200 on; FedLabel ≈ 40 % at round 200.
+# Ours rise slowly and keep climbing (FedLabel α 0.1 ≈ 20 % at round 200, FedAvg α 1 ≈ 60 % at 800),
+# so our training setup differs from theirs. The paper does not state lr / local steps / augmentation.
+# This grid tries the most likely differences on FedAvg only (fast runs) and is scored against the
+# paper's 4 FedAvg numbers per dataset:
+#
+#   CIFAR-10     FedAvg 20 %: α 0.1 = 28.83, α 1 = 40.11   FedAvg 100 %: α 0.1 = 44.67, α 1 = 57.17
+#   OrganAMNIST  FedAvg  5 %: α 0.1 = 41.90, α 1 = 59.74   FedAvg 100 %: α 0.1 = 71.09, α 1 = 81.49
+#
+# Variants (tag in the run name):
+#   cal_e1        our current FedAvg: 1 local epoch over the labeled data (≈ 5 steps on CIFAR-10 at 20 %)
+#   cal_t         τ local steps like FedLabel (15 CIFAR-10, 30 OrganAMNIST): "same number of local
+#                 updates and batch sizes across all baselines" (paper, Table 5 text)
+#   cal_t_noaug   τ steps, no augmentation on labeled data (data.labeled_aug: none)
+#   cal_t_lr05    τ steps, learning rate 0.05 instead of 0.01
+#
+# The variant whose 4 numbers (and curve shape) are closest to the paper is then used for FedLabel.
+#   python -m ssfl --grid configs/grids/paper_calib.yaml --dry-run
+#   python -m ssfl --grid configs/grids/paper_calib.yaml --parallel 4 \
+#       --set output_dir=/content/drive/MyDrive/ssfl/runs_calib data.root=/content/drive/MyDrive/ssfl/data
+#   python -m ssfl --grid configs/grids/paper_calib.yaml --only cifar10      # CIFAR-10 part only
+# GUI: Thesis grid tab, grid file paper_calib.yaml, parallel 4, the same two overrides.
+
+common:
+  server.eval_every: 5
+  data.augment_device: gpu        # Fast GPU mode
+  strategy.precision: bf16
+  strategy.cudnn_benchmark: true
+
+algorithms:
+  fedavg: {}
+
+experiments:
+  # ---------------------------------------------------------------- CIFAR-10 (300 rounds, ≈ 15-30 min each)
+  - {config: configs/cifar10_fedlabel_test1.yaml, tag: cal_e1, labeled_ratio: [0.2, 1.0], alpha: [0.1, 1.0],
+     overrides: {server.rounds: 300}}
+  - {config: configs/cifar10_fedlabel_test1.yaml, tag: cal_t, labeled_ratio: [0.2, 1.0], alpha: [0.1, 1.0],
+     overrides: {server.rounds: 300, strategy.local_steps: 15}}
+  - {config: configs/cifar10_fedlabel_test1.yaml, tag: cal_t_noaug, labeled_ratio: [0.2, 1.0], alpha: [0.1, 1.0],
+     overrides: {server.rounds: 300, strategy.local_steps: 15, data.labeled_aug: none}}
+  - {config: configs/cifar10_fedlabel_test1.yaml, tag: cal_t_lr05, labeled_ratio: [0.2, 1.0], alpha: [0.1, 1.0],
+     overrides: {server.rounds: 300, strategy.local_steps: 15, strategy.lr: 0.05}}
+  # ---------------------------------------------------------------- OrganAMNIST (800 rounds, ≈ 15-20 min each)
+  - {config: configs/organamnist_fedlabel_test1.yaml, tag: cal_e1, labeled_ratio: [0.05, 1.0], alpha: [0.1, 1.0]}
+  - {config: configs/organamnist_fedlabel_test1.yaml, tag: cal_t, labeled_ratio: [0.05, 1.0], alpha: [0.1, 1.0],
+     overrides: {strategy.local_steps: 30}}
+  - {config: configs/organamnist_fedlabel_test1.yaml, tag: cal_t_noaug, labeled_ratio: [0.05, 1.0], alpha: [0.1, 1.0],
+     overrides: {strategy.local_steps: 30, data.labeled_aug: none}}
+  - {config: configs/organamnist_fedlabel_test1.yaml, tag: cal_t_lr05, labeled_ratio: [0.05, 1.0], alpha: [0.1, 1.0],
+     overrides: {strategy.local_steps: 30, strategy.lr: 0.05}}

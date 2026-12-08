@@ -129,3 +129,26 @@ def test_pathmnist_preset_uses_pathology_policy():
     for preset in ("organamnist_fedlabel.yaml", "cifar10_fedlabel.yaml", "organamnist_fedlabel_test1.yaml",
                    "cifar10_fedlabel_test1.yaml"):
         assert ExperimentConfig.from_yaml(f"configs/{preset}").data.aug_policy == "standard"
+
+
+@pytest.mark.parametrize("device", ["cpu", "gpu"])
+def test_labeled_aug_none_gives_plain_labeled_batches(device):
+    """data.labeled_aug: none -> labeled batches are the un-augmented (test-view) images."""
+    from ssfl.data.manager import DataManager
+    from ssfl.config import DataConfig
+
+    def first_batch(mode):
+        torch.manual_seed(0)
+        dm = DataManager(DataConfig(dataset="synthetic", num_workers=0, labeled_aug=mode,
+                                    augment_device=device), 4, seed=0)
+        cd = dm.client_data(0)
+        return [b for b in cd.labeled]
+
+    plain_a, plain_b = first_batch("none"), first_batch("none")
+    # no randomness besides the shuffle order: same images in a fixed order once sorted
+    key = lambda bs: sorted(x.flatten().tolist()[:8] for b in bs for x in b[0])
+    assert key(plain_a) == key(plain_b)
+    weak = first_batch("weak")
+    assert key(weak) != key(plain_a)
+    with pytest.raises(ValueError):
+        first_batch("strong")

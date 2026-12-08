@@ -172,7 +172,7 @@ class DeviceDataset:
 class TensorBatches:
     """DataLoader stand-in that builds augmented batches on the device.
 
-    ``kind``: ``"labeled"`` -> ``(weak, y)``; ``"unlabeled"`` -> ``(weak, strong, true_y)``
+    ``kind``: ``"labeled"`` -> ``(weak, y)``; ``"labeled_plain"`` -> ``(x, y)`` without augmentation; ``"unlabeled"`` -> ``(weak, strong, true_y)``
     (true labels only for diagnostics, as in the CPU pipeline); ``"test"`` -> ``(x, y)``.
     Batch count and ``drop_last`` follow ``DataManager._loader``.
     """
@@ -205,6 +205,8 @@ class TensorBatches:
             return self.aug.weak_view(x), y
         if self.kind == "unlabeled":
             return self.aug.weak_view(x), self.aug.strong_view(x), y
+        if self.kind == "labeled_plain":          # data.labeled_aug: none
+            return self.aug.test_view(x), y
         return self.aug.test_view(x), y
 
     def __iter__(self) -> Iterator:

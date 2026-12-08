@@ -23,6 +23,8 @@ class DataConfig:
     unlabeled_batch_ratio: int = 7      # unlabeled batch = ratio * batch_size (FixMatch "mu")
     num_workers: int = -1               # DataLoader workers; -1 = auto (0 on Windows / small rounds)
     strong_aug: str = "randaugment"     # randaugment | none
+    labeled_aug: str = "weak"           # weak: flip + crop on labeled batches | none: no augmentation
+                                        # (plain supervised training, e.g. to calibrate against a paper)
     aug_policy: str = "standard"        # standard (flip + crop, RandAugment; FedLabel / FixMatch) |
                                         # pathology (H&E histology: 90° rotations, stain jitter, no
                                         # Solarize / Posterize / Equalize; see ssfl/data/augment.py)

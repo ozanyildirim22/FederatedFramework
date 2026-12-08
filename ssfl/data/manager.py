@@ -207,6 +207,12 @@ class DataManager:
                           num_workers=self.num_workers,
                           pin_memory=torch.cuda.is_available())
 
+    def _labeled_weak(self) -> bool:
+        mode = getattr(self.cfg, "labeled_aug", "weak")
+        if mode not in ("weak", "none"):
+            raise ValueError(f"Unknown data.labeled_aug '{mode}' (choose weak or none)")
+        return mode == "weak"
+
     def client_data(self, cid: int) -> ClientData:
         lab_idx, unl_idx = self.splits[cid]
         hist = np.bincount(self.train.labels[self.partitions[cid]], minlength=self.num_classes)
@@ -214,11 +220,13 @@ class DataManager:
             from .gpu import TensorBatches
             train, _, aug = self._gpu_parts()
             b = self.cfg.batch_size
-            labeled = TensorBatches(train, lab_idx, b, True, "labeled", aug) if len(lab_idx) else None
+            kind = "labeled" if self._labeled_weak() else "labeled_plain"
+            labeled = TensorBatches(train, lab_idx, b, True, kind, aug) if len(lab_idx) else None
             unlabeled = (TensorBatches(train, unl_idx, b * self.cfg.unlabeled_batch_ratio, True, "unlabeled", aug)
                          if len(unl_idx) else None)
             return ClientData(cid, labeled, unlabeled, len(lab_idx), len(unl_idx), hist)
-        labeled = (self._loader(LabeledView(self.train, lab_idx, self.aug.weak()),
+        lab_tf = self.aug.weak() if self._labeled_weak() else self.aug.test()
+        labeled = (self._loader(LabeledView(self.train, lab_idx, lab_tf),
                                 self.cfg.batch_size, True) if len(lab_idx) else None)
         unlabeled = (self._loader(UnlabeledView(self.train, unl_idx, self.aug.weak(), self.aug.strong()),
                                   self.cfg.batch_size * self.cfg.unlabeled_batch_ratio, True)
