@@ -75,12 +75,12 @@ ALGO_ORDER = ["fedavg", "fedprox", "fedmatch", "fedtrinet", "fedlabel", "fixmatc
 
 #: preset file -> (icon, title, subtitle)
 PRESET_INFO = {
-    "quick_test.yaml": ("⚡", "Quick demo", "Synthetic data · runs in seconds"),
-    "organamnist_fedlabel.yaml": ("🫁", "OrganAMNIST", "Cross-silo · 10 hospitals · 100 rounds"),
-    "pathmnist_fedlabel.yaml": ("🔬", "PathMNIST", "Cross-silo · 10 hospitals · 100 rounds"),
-    "cifar10_fedlabel.yaml": ("🖼️", "CIFAR-10", "Cross-device · 100 clients · ResNet-34"),
-    "organamnist_fedlabel_test1.yaml": ("🫁", "OrganAMNIST (test1)", "test1 settings · 3 of 10 clients · fast"),
-    "cifar10_fedlabel_test1.yaml": ("🖼️", "CIFAR-10 (test1)", "test1 settings · batch 20 · fast"),
+    "quick_test.yaml": ("", "Quick demo", "Synthetic data · runs in seconds"),
+    "organamnist_fedlabel.yaml": ("", "OrganAMNIST", "Cross-silo · 10 hospitals · 100 rounds"),
+    "pathmnist_fedlabel.yaml": ("", "PathMNIST", "Cross-silo · 10 hospitals · 100 rounds"),
+    "cifar10_fedlabel.yaml": ("", "CIFAR-10", "Cross-device · 100 clients · ResNet-34"),
+    "organamnist_fedlabel_test1.yaml": ("", "OrganAMNIST (test1)", "test1 settings · 3 of 10 clients · fast"),
+    "cifar10_fedlabel_test1.yaml": ("", "CIFAR-10 (test1)", "test1 settings · batch 20 · fast"),
 }
 
 #: parameter -> (help text, choices or None)
@@ -147,8 +147,8 @@ def preset_choices(presets: Sequence[str]) -> List[Tuple[str, str]]:
     known = [p for p in PRESET_INFO if p in presets]
     out = []
     for p in known + [p for p in presets if p not in PRESET_INFO]:
-        icon, title, sub = PRESET_INFO.get(p, ("📄", Path(p).stem, "custom preset"))
-        out.append((f"{icon}  {title} — {sub}", p))
+        _, title, sub = PRESET_INFO.get(p, ("", Path(p).stem, "custom preset"))
+        out.append((f"{title} — {sub}", p))
     return out
 
 
@@ -368,8 +368,8 @@ class SpeedCheck:
             ok = r["status"] == "ok"
             out.append({
                 "setting": r["setting"],
-                "status": {"running": "⏳ running", "ok": "✅ done", "failed": "❌ failed",
-                           "skipped": "⏭ skipped"}.get(r["status"], r["status"]),
+                "status": {"running": "running", "ok": "done", "failed": "failed",
+                           "skipped": "skipped"}.get(r["status"], r["status"]),
                 "s / round": f"{r['s_per_round']:.2f}" if ok else "",
                 "s / client": f"{r['client_s']:.2f}" if ok else "",
                 f"time for {total} rounds": _fmt_secs(r["s_per_round"] * total) if ok else "",
@@ -383,11 +383,11 @@ class SpeedCheck:
         with self.lock:
             rows, name, error = [dict(r) for r in self.rows], self.name, self.error
         if error:
-            return f'<div class="algo-info empty">⚠️ Speed check failed: {html.escape(error)}</div>'
+            return f'<div class="algo-info empty">Speed check failed: {html.escape(error)}</div>'
         ok = [r for r in rows if r["status"] == "ok"]
         if self.running:
             cur = next((r["setting"] for r in rows if r["status"] == "running"), "…")
-            return (f'<div class="algo-info empty">⏳ Timing <b>{html.escape(name)}</b>: '
+            return (f'<div class="algo-info empty">Timing <b>{html.escape(name)}</b>: '
                     f'{len([r for r in rows if r["status"] in ("ok", "failed")])}/{len(rows)} settings done, '
                     f'now <b>{html.escape(cur)}</b>. Each setting builds the run, trains 2 warm-up rounds '
                     f'and {self.ROUNDS} timed rounds; the compile settings compile in the first round.</div>')
@@ -474,7 +474,7 @@ class RunController:
                     added = len(runs)
                     self.version += 1
         if added:
-            self._log(f"➕ added to the queue: {', '.join(n for n, _ in runs[:added])}")
+            self._log(f"added to the queue: {', '.join(n for n, _ in runs[:added])}")
         return added
 
     def start(self, plan: Sequence[Tuple[str, ExperimentConfig, str]], kind: str, parallel: int = 1) -> None:
@@ -550,7 +550,7 @@ class RunController:
                 self.message = (f"Loading data and building clients for {run['name']} … "
                                 "(the first run of a dataset also downloads it)")
                 self.version += 1
-            self._log(f"▶ {run['name']} ({i + 1}/{len(self.plan)})")
+            self._log(f"Start {run['name']} ({i + 1}/{len(self.plan)})")
 
             def on_round(rnd, rec, exp, run=run):
                 with self.lock:
@@ -570,7 +570,7 @@ class RunController:
                 if run.get("resume"):
                     exp = Experiment.resume(run["resume"], callbacks=[on_round], verbose=False)
                     if exp.resumed_from:
-                        self._log(f"⏯ resuming after round {exp.resumed_from} of {exp.cfg.server.rounds}")
+                        self._log(f"resuming after round {exp.resumed_from} of {exp.cfg.server.rounds}")
                 else:
                     exp = Experiment(run["cfg"], callbacks=[on_round], verbose=False)
                 with self.lock:
@@ -599,7 +599,7 @@ class RunController:
             except _Stopped:
                 with self.lock:
                     run["status"], run["ended"] = "stopped", time.time()
-                self._log("■ Stopped by user (metrics so far are saved in the run folder).")
+                self._log("Stopped by user (metrics so far are saved in the run folder).")
                 break
             except Exception:  # noqa: BLE001 - show any error in the UI
                 errors += 1
@@ -676,7 +676,7 @@ class RunController:
                 self.state, self.message = "stopped", "Stopped by user."
             elif any(x in ("paused", "waiting") for x in st):
                 self.state = "paused"
-                self.message = "Paused — press ⏯ Resume to continue" if self.kind == "experiment" \
+                self.message = "Paused — press Resume to continue" if self.kind == "experiment" \
                     else "Paused — run the grid again to continue"
             elif any(x == "error" for x in st):
                 self.state = "error"
@@ -706,10 +706,10 @@ class RunController:
             run["status"], run["ended"] = "paused", time.time()
             self.state = "paused"
             self.message = (f"Paused after round {len(run['history'])}/{run['cfg'].server.rounds} — "
-                            + ("press ⏯ Resume to continue" if self.kind == "experiment"
+                            + ("press Resume to continue" if self.kind == "experiment"
                                else "run the grid again to continue"))
             self.version += 1
-        self._log(f"⏸ {run['name']} paused after round {len(run['history'])} (checkpoint saved)"
+        self._log(f"{run['name']} paused after round {len(run['history'])} (checkpoint saved)"
                   + (f"; {len(waiting)} queued run(s) saved for Resume" if waiting and self.kind == "experiment"
                      else ""))
 
@@ -735,8 +735,8 @@ def _fmt_round(rec: Dict[str, float]) -> str:
 
 
 # ------------------------------------------------------- HTML renderers
-STATUS_ICON = {"queued": "⏳", "running": "▶", "done": "✓", "stopped": "■", "error": "✗",
-               "cancelled": "–", "finished": "✓", "paused": "⏸", "waiting": "⏸"}
+STATUS_ICON = {"queued": "○", "running": "●", "done": "✓", "stopped": "■", "error": "✗",
+               "cancelled": "–", "finished": "✓", "paused": "‖", "waiting": "‖"}
 
 
 def _eta(snap) -> Optional[float]:
@@ -813,7 +813,7 @@ def _run_card(r: Dict[str, Any]) -> str:
             ("Clients", f"{sv.num_clients} · {sv.client_fraction:g} per round"),
             ("Model", f"{html.escape(cfg.model.name)} ({html.escape(cfg.model.norm)})"),
             ("Training", f"lr {s.lr:g} · batch {d.batch_size} · seed {cfg.seed}"
-                         + (" · ⚡ Fast GPU" if fast else "")
+                         + (" · Fast GPU mode" if fast else "")
                          + (f" · {html.escape(d.aug_policy)} augmentation" if d.aug_policy != "standard" else ""))]
     if params:
         rows.append(("Params", params))
@@ -849,7 +849,7 @@ def render_status(snap) -> str:
     active = [r for r in plan if r["status"] != "finished"]
     if state == "idle" and not plan:
         return ('<div class="status status-idle"><div class="status-head"><span class="dot"></span>'
-                '<b>Ready</b><span class="muted">Pick a scenario and algorithms, then press Launch.</span>'
+                '<b>Ready</b><span class="muted">Pick a scenario and algorithms, then press Launch</span>'
                 '</div></div>')
     total_rounds = sum(r["cfg"].server.rounds for r in active) or 1
     done_rounds = sum(r["cfg"].server.rounds if r["status"] == "done" else len(r["history"]) for r in active)
@@ -866,6 +866,9 @@ def render_status(snap) -> str:
                      f'{sum(x["status"] == "done" for x in plan)}/{len(active)} done</span>')
         else:
             head += f'<span class="muted">{html.escape(r["name"])} · run {pos}/{len(active)}</span>'
+    if 0 <= cur < len(plan) and state in ("running", "stopping", "pausing", "paused"):
+        rr = plan[cur]
+        head += (f'<span class="rd">r <b>{len(rr["history"])}</b> / {rr["cfg"].server.rounds}</span>')
     eta = _eta(snap)
     foot = [html.escape(snap["message"])]
     if (0 <= cur < len(plan) and plan[cur]["status"] == "running" and not plan[cur].get("data_ready")
@@ -891,7 +894,9 @@ def render_status(snap) -> str:
         chips = '<div class="queue">' + "".join(
             f'<span class="qchip q-{r["status"]}" tabindex="0">{STATUS_ICON.get(r["status"], "")} '
             f'{html.escape(algo_label(r["cfg"].strategy.name))}'
-            + (f' · {100 * r["best"]:.1f}%' if r["best"] is not None else "") + _run_card(r) + "</span>"
+            + (f' · {100 * r["best"]:.1f}%' if r["best"] is not None else "")
+            + (f'<span class="rd">r {len(r["history"])}/{r["cfg"].server.rounds}</span>'
+               if r["status"] == "running" else "") + _run_card(r) + "</span>"
             for r in active) + "</div>"
     return (f'<div class="status status-{state}"><div class="status-head">{head}</div>'
             f'<div class="bar"><div style="width:{pct:.1f}%"></div></div>'
@@ -899,7 +904,7 @@ def render_status(snap) -> str:
 
 
 def _kpi(label: str, value: str, sub: str = "", accent: str = "") -> str:
-    return (f'<div class="kpi {accent}"><div class="kpi-label">{label.upper()}</div>'
+    return (f'<div class="kpi {accent}"><div class="kpi-label">{label}</div>'
             f'<div class="kpi-value">{value}</div><div class="kpi-sub">{sub}</div></div>')
 
 
@@ -946,11 +951,14 @@ def _kpi_row(run: Optional[Dict[str, Any]]) -> str:
     return '<div class="kpi-grid">' + "".join(cards) + "</div>"
 
 
-PALETTE = ["#6366f1", "#ec4899", "#10b981", "#f59e0b", "#0ea5e9", "#8b5cf6", "#ef4444", "#14b8a6",
-           "#84cc16", "#f97316", "#64748b", "#a855f7", "#06b6d4", "#e11d48", "#22c55e", "#eab308",
-           "#3b82f6", "#d946ef", "#78716c", "#0d9488"]
-ALGO_COLORS = {"FedAvg": "#64748b", "FedProx": "#0ea5e9", "FedMatch": "#10b981", "FedTriNet": "#f59e0b",
-               "FedLabel": "#8b5cf6", "FixMatch": "#ec4899", "UDA": "#e11d48", "Pseudo-Label": "#14b8a6", "Supervised": "#78716c"}
+#: Series colours: muted, distinct, readable on light and dark. FedLabel (the thesis method)
+#: takes the teal accent, the FedAvg baseline the graphite, the others quiet hues.
+PALETTE = ["#0f766e", "#b4833c", "#5b7fa6", "#a8574f", "#6f8f5a", "#8a6fa3", "#4d8b9a", "#a0763a",
+           "#71717a", "#9b6b8e", "#5f8f80", "#b07a5a", "#6b7fb0", "#8f8a4e", "#7a6a5a", "#3f6f8f",
+           "#a26a6a", "#58806a", "#8a7fb0", "#6e6e78"]
+ALGO_COLORS = {"FedAvg": "#71717a", "FedProx": "#5b7fa6", "FedMatch": "#b4833c", "FedTriNet": "#8a6fa3",
+               "FedLabel": "#0f766e", "FixMatch": "#a8574f", "UDA": "#6f8f5a", "Pseudo-Label": "#4d8b9a",
+               "Supervised": "#a1a1aa"}
 
 
 #: Suffix of a moving-average series (``"FedLabel · avg 50"``), see :func:`smooth_frame`.
@@ -1190,26 +1198,23 @@ def render_hero() -> str:
         info = {"device": "unknown", "torch": "?"}
     dev = info["device"] + (f" · {info['mem']}" if "mem" in info else "")
     chips = [f'<span class="chip"><i class="led {"on" if "CPU" not in dev else ""}"></i>{html.escape(dev)}</span>',
-             f'<span class="chip">PyTorch {html.escape(info["torch"])}</span>',
+             f'<span class="chip">torch {html.escape(info["torch"])}</span>',
              f'<span class="chip">{len(STRATEGIES.names())} algorithms</span>',
              f'<span class="chip">{len(DATASETS.names())} datasets</span>',
              f'<span class="chip" title="git commit of the running code">build {html.escape(code_version())}'
              '</span>']
-    logo = """<svg viewBox="0 0 64 64" class="logo" aria-hidden="true">
-      <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset="1" stop-color="#fff" stop-opacity=".6"/>
-      </linearGradient></defs>
-      <g stroke="url(#lg)" stroke-width="2.2" stroke-linecap="round" opacity=".8">
-        <line x1="32" y1="32" x2="12" y2="14"/><line x1="32" y1="32" x2="52" y2="14"/>
-        <line x1="32" y1="32" x2="8" y2="40"/><line x1="32" y1="32" x2="56" y2="40"/>
-        <line x1="32" y1="32" x2="32" y2="58"/></g>
-      <circle cx="32" cy="32" r="9" fill="#fff"/>
-      <g fill="url(#lg)"><circle cx="12" cy="14" r="5"/><circle cx="52" cy="14" r="5"/>
-        <circle cx="8" cy="40" r="5"/><circle cx="56" cy="40" r="5"/><circle cx="32" cy="58" r="5"/></g>
+    logo = """<svg viewBox="0 0 32 32" class="logo" aria-hidden="true">
+      <g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity=".45">
+        <line x1="16" y1="16" x2="6" y2="7"/><line x1="16" y1="16" x2="26" y2="7"/>
+        <line x1="16" y1="16" x2="4" y2="20"/><line x1="16" y1="16" x2="28" y2="20"/>
+        <line x1="16" y1="16" x2="16" y2="29"/></g>
+      <circle cx="16" cy="16" r="4.5" fill="currentColor"/>
+      <g fill="currentColor"><circle cx="6" cy="7" r="2.5"/><circle cx="26" cy="7" r="2.5"/>
+        <circle cx="4" cy="20" r="2.5"/><circle cx="28" cy="20" r="2.5"/><circle cx="16" cy="29" r="2.5"/></g>
     </svg>"""
     return (f'<div class="hero"><div class="hero-main">{logo}<div><h1>SSFL Studio</h1>'
-            '<p>Semi-supervised federated learning — configure, run and compare FedAvg, FedProx, '
-            'FedMatch, FedTriNet and FedLabel on CIFAR-10, OrganAMNIST and PathMNIST.</p></div></div>'
+            '<p>Semi-supervised federated learning: configure, run and compare FedAvg, FedProx, '
+            'FedMatch, FedTriNet and FedLabel on CIFAR-10, OrganAMNIST and PathMNIST</p></div></div>'
             f'<div class="chips">{"".join(chips)}</div></div>')
 
 
@@ -1311,13 +1316,13 @@ def _status(meta: Dict[str, Any]) -> str:
     return st
 
 
-STATUS_LABEL = {"finished": "✓ finished", "running": "▶ running", "paused": "⏸ paused",
-                "queued": "⏳ queued (not started)", "stopped": "■ stopped",
-                "error": "✗ error", "interrupted": "⚠ interrupted", "partial": "… partial"}
+STATUS_LABEL = {"finished": "✓ finished", "running": "● running", "paused": "‖ paused",
+                "queued": "○ queued (not started)", "stopped": "■ stopped",
+                "error": "✗ error", "interrupted": "! interrupted", "partial": "… partial"}
 
 
 def run_start_key(run_dir: Path) -> Tuple[int, float, str, float]:
-    """Order in which ⏯ Resume continues runs: runs that already started (paused, stopped,
+    """Order in which Resume continues runs: runs that already started (paused, stopped,
     interrupted) first, by their start stamp (``_YYYYMMDD-HHMMSS`` in the folder name), then
     runs that never started, in the order they were queued."""
     summ = _read_json(Path(run_dir) / "summary.json")
@@ -1389,7 +1394,7 @@ def leaderboard(runs: List[Dict[str, Any]]) -> pd.DataFrame:
         "labels": df["labels"].map(lambda v: f"{100 * v:g}%" if v is not None and v == v else ""),
         "α": df["alpha"].map(lambda v: f"{v:g}" if v is not None and v == v else ""),
         "clients": [f"{n}×{c:g}" if n and c else (str(n) if n else "") for n, c in zip(df["clients"], df["fraction"])],
-        "algorithm": df["variant"] + df["fast"].map(lambda f: " ⚡" if f else ""),
+        "algorithm": df["variant"] + df["fast"].map(lambda f: " (fast)" if f else ""),
         "best acc": df["best_acc"].map(_pct), "final acc": df["final_acc"].map(_pct),
         "best F1": df["best_f1"].map(_pct) if "best_f1" in df else "—",
         "rounds": [f"{r}/{p}" if p else str(r) for r, p in zip(df["rounds"], df["planned_rounds"])],
@@ -1473,7 +1478,7 @@ def render_run_details(meta: Dict[str, Any], run_dir: Path) -> str:
                    "a5") + "</div>")
     lr = strat.get("local_steps") or f"{strat.get('local_epochs', 1)} epoch(s)"
     cards = [
-        ("🗂️ Data", _rows([("dataset", data.get("dataset")), ("labeled per client", data.get("labeled_ratio")),
+        ("Data", _rows([("dataset", data.get("dataset")), ("labeled per client", data.get("labeled_ratio")),
                            ("partitioner", data.get("partitioner")), ("Dirichlet α", data.get("alpha")),
                            ("image size", data.get("image_size")), ("labeled batch", data.get("batch_size")),
                            ("unlabeled ratio μ", data.get("unlabeled_batch_ratio")),
@@ -1490,7 +1495,7 @@ def render_run_details(meta: Dict[str, Any], run_dir: Path) -> str:
                            ("augmentation policy", data.get("aug_policy", "standard")),
                            ("augmentation on", data.get("augment_device", "cpu")),
                            ("DataLoader workers", summ.get("num_workers", data.get("num_workers")))])),
-        ("🌐 Federation", _rows([("clients N", server.get("num_clients")), ("clients per round C", server.get("client_fraction")),
+        ("Federation", _rows([("clients N", server.get("num_clients")), ("clients per round C", server.get("client_fraction")),
                                  ("rounds", f"{meta['rounds']} / {server.get('rounds')}"),
                                  ("aggregator", server.get("aggregator")), ("evaluate every", server.get("eval_every")),
                                  ("seed", cfg.get("seed")),
@@ -1501,7 +1506,7 @@ def render_run_details(meta: Dict[str, Any], run_dir: Path) -> str:
                                 + ([("best validation acc", f"{_pct(summ['best_val_acc'])}% at round {summ.get('best_val_round')}"),
                                     ("test acc at best validation", f"{_pct(summ.get('test_acc_at_best_val'))}%")]
                                    if summ.get("best_val_acc") is not None else []))),
-        ("🧠 Local training", _rows([("model", model.get("name")), ("normalisation", model.get("norm")),
+        ("Local training", _rows([("model", model.get("name")), ("normalisation", model.get("norm")),
                                      ("optimizer", strat.get("optimizer")), ("learning rate", strat.get("lr")),
                                      ("momentum", strat.get("momentum")), ("weight decay", strat.get("weight_decay")),
                                      ("local work", lr), ("grad clip", strat.get("grad_clip")),
@@ -1510,13 +1515,13 @@ def render_run_details(meta: Dict[str, Any], run_dir: Path) -> str:
                                      ("channels_last", strat.get("channels_last", False)),
                                      ("cuDNN benchmark", strat.get("cudnn_benchmark", False)),
                                      ("torch.compile", strat.get("compile") or "off")])),
-        (f"🎛️ {html.escape(algo_label(meta['algorithm']))} parameters",
+        (f"{html.escape(algo_label(meta['algorithm']))} parameters",
          _param_rows(STRATEGIES.get(meta["algorithm"]) if meta["algorithm"] in STRATEGIES else None,
                      strat.get("params", {}))),
-        (f"🖥️ Aggregator ({html.escape(str(server.get('aggregator')))})",
+        (f"Aggregator ({html.escape(str(server.get('aggregator')))})",
          _param_rows(AGGREGATORS.get(server["aggregator"]) if server.get("aggregator") in AGGREGATORS else None,
                      server.get("params", {}))),
-        ("💻 Environment", _rows([("GPU", f"{env['gpu']} · {env.get('gpu_memory_gb', '?')} GB" if env.get("gpu")
+        ("Environment", _rows([("GPU", f"{env['gpu']} · {env.get('gpu_memory_gb', '?')} GB" if env.get("gpu")
                                    else env.get("device", "not recorded")),
                                   ("PyTorch", env.get("torch")), ("Python", env.get("python")),
                                   ("SSFL build", env.get("code")), ("system", env.get("platform")),
@@ -1752,7 +1757,7 @@ def _busy_html(msg: str) -> str:
 def _error_html(msg: str, details: str = "") -> str:
     more = (f'<details><summary>Details</summary><pre>{html.escape(details)}</pre></details>'
             if details else "")
-    return f'<div class="busy err"><b>⚠️ {html.escape(msg)}</b>{more}</div>'
+    return f'<div class="busy err"><b>{html.escape(msg)}</b>{more}</div>'
 
 
 def partition_frame(manager, max_clients: int = 40) -> pd.DataFrame:
@@ -1773,7 +1778,7 @@ def partition_stats(manager) -> str:
                                for p in manager.partitions])
     cards = [
         _kpi("Train / test", f"{len(manager.train):,}", f"{len(manager.test):,} test · "
-                                                       f"{manager.num_classes} classes", "a1"),
+                                                       f"{manager.num_classes} classes", "a0"),
         _kpi("Clients", str(len(sizes)), f"{sizes.min()}–{sizes.max()} samples each", "a2"),
         _kpi("Labeled", f"{100 * labs.sum() / sizes.sum():.1f}<span>%</span>",
              f"{labs.sum():,} labeled samples", "a3"),
@@ -1787,197 +1792,212 @@ def partition_stats(manager) -> str:
 
 
 # ------------------------------------------------------------------ app
-THEME_ARGS = dict(primary_hue="indigo", secondary_hue="violet", neutral_hue="slate", radius_size="lg")
+THEME_ARGS = dict(primary_hue="teal", secondary_hue="zinc", neutral_hue="zinc", radius_size="md")
+#: Primary buttons: the teal accent on light, an off-white with dark text on dark.
+THEME_SET = dict(button_primary_background_fill="#0f766e", button_primary_background_fill_hover="#115e59",
+                 button_primary_text_color="#ffffff", button_primary_border_color="#0f766e",
+                 button_primary_background_fill_dark="*neutral_100",
+                 button_primary_background_fill_hover_dark="*neutral_200",
+                 button_primary_text_color_dark="*neutral_900", button_primary_border_color_dark="*neutral_100",
+                 block_shadow="none", block_shadow_dark="none", shadow_drop="none", shadow_drop_lg="none",
+                 checkbox_label_shadow="none", button_large_text_weight="500",
+                 button_medium_text_weight="500", button_small_text_weight="500")
+
+
+def make_theme():
+    import gradio as gr
+    return gr.themes.Base(**THEME_ARGS,
+                          font=[gr.themes.GoogleFont("IBM Plex Sans"), "ui-sans-serif", "system-ui", "sans-serif"],
+                          font_mono=[gr.themes.GoogleFont("IBM Plex Mono"), "ui-monospace", "monospace"]
+                          ).set(**THEME_SET)
 
 CSS = r"""
-:root { --ss-a:#6366f1; --ss-b:#8b5cf6; --ss-c:#d946ef; --ss-ok:#10b981; --ss-warn:#f59e0b; --ss-err:#f43f5e; }
+/* SSFL Studio: graphite neutrals from the Gradio theme, one teal accent, mono for figures.
+   Spacing on a 4px grid; radii: controls 8, cards 12. */
+:root { --ss-a:#0f766e; --ss-a-soft:rgba(15,118,110,.08); --ss-ok:#3f7d4e; --ss-warn:#a16207; --ss-err:#b4413b;
+  --ss-line:rgba(24,24,27,.08); --ss-ease:cubic-bezier(.2,0,0,1); }
+.dark { --ss-a:#5fb3a7; --ss-a-soft:rgba(95,179,167,.10); --ss-ok:#7fb48a; --ss-warn:#d4a24c; --ss-err:#e07a72;
+  --ss-line:rgba(250,250,250,.08); }
 .gradio-container { width: 100% !important; max-width: 1480px !important; margin: 0 auto !important; }
 html, body { overflow-x: hidden; }
 footer { display:none !important; }
+.gradio-container { font-variant-numeric: tabular-nums; }
 
-/* hero */
-.hero { position:relative; overflow:hidden; border-radius:20px; padding:26px 30px; margin-bottom:6px;
-  color:#fff; display:flex; justify-content:space-between; align-items:center; gap:18px; flex-wrap:wrap;
-  background: radial-gradient(1200px 300px at 0% 0%, rgba(255,255,255,.18), transparent 60%),
-              linear-gradient(120deg, #4f46e5 0%, #7c3aed 50%, #c026d3 100%);
-  box-shadow: 0 18px 40px -18px rgba(79,70,229,.55); }
-.hero::after { content:""; position:absolute; inset:0; pointer-events:none; opacity:.18;
-  background-image: radial-gradient(rgba(255,255,255,.9) 1px, transparent 1px); background-size: 22px 22px;
-  mask-image: linear-gradient(90deg, transparent 30%, #000 100%); }
-.hero-main { display:flex; align-items:center; gap:18px; position:relative; z-index:1; }
-.hero h1 { margin:0 !important; font-size:30px !important; font-weight:800 !important; letter-spacing:-.02em;
-  color:#fff !important; }
-.hero p { margin:4px 0 0 !important; opacity:.9; max-width:720px; font-size:14.5px; color:#fff !important; }
-.logo { width:58px; height:58px; flex:none; filter: drop-shadow(0 6px 12px rgba(0,0,0,.25)); }
-.chips { display:flex; gap:8px; flex-wrap:wrap; position:relative; z-index:1; }
-.chip { background:rgba(255,255,255,.16); border:1px solid rgba(255,255,255,.28); backdrop-filter: blur(6px);
-  padding:6px 12px; border-radius:999px; font-size:12.5px; font-weight:600; display:inline-flex;
-  align-items:center; gap:7px; white-space:nowrap; }
+/* header */
+.hero { display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap;
+  padding:8px 0 16px; margin-bottom:8px; border-bottom:1px solid var(--ss-line); }
+.hero-main { display:flex; align-items:center; gap:12px; min-width:0; }
+.hero h1 { margin:0 !important; font-size:20px !important; font-weight:600 !important; letter-spacing:-.01em;
+  line-height:1.2 !important; }
+.hero p { margin:4px 0 0 !important; font-size:13px; line-height:1.4; max-width:600px;
+  color:var(--body-text-color-subdued) !important; }
+.logo { width:32px; height:32px; flex:none; color:var(--ss-a); }
+.chips { display:flex; gap:16px; flex-wrap:wrap; font-family:var(--font-mono); font-size:12px;
+  color:var(--body-text-color-subdued); }
+.chip { display:inline-flex; align-items:center; gap:8px; white-space:nowrap; }
 @media (max-width: 640px) {
-  .hero { padding:18px; border-radius:16px; }
-  .hero-main { flex-direction:column; align-items:flex-start; gap:10px; }
-  .hero h1 { font-size:24px !important; }
-  .hero p { font-size:13.5px; }
-  .logo { width:42px; height:42px; }
+  .hero-main { align-items:flex-start; }
+  .chips { gap:8px 16px; }
   .chip { white-space:normal; }
 }
-.led { width:8px; height:8px; border-radius:50%; background:#fbbf24; display:inline-block; }
-.led.on { background:#34d399; box-shadow:0 0 0 3px rgba(52,211,153,.3); }
+.led { width:6px; height:6px; border-radius:50%; background:var(--body-text-color-subdued); display:inline-block; }
+.led.on { background:var(--ss-ok); }
 
 /* panels and section titles */
-.panel { border-radius:16px !important; }
-.sec-title { display:flex; align-items:center; gap:10px; margin:2px 0 2px; }
-.sec-title .n { width:26px; height:26px; border-radius:8px; display:grid; place-items:center; color:#fff;
-  font-weight:700; font-size:13px; background:linear-gradient(135deg,var(--ss-a),var(--ss-c)); }
-.sec-title b { font-size:15px; }
-.sec-title span.muted { font-size:12.5px; }
-.muted { opacity:.65; font-weight:400; margin-left:8px; }
-.small { font-size:12px; margin-top:6px; }
+.panel { border-radius:12px !important; }
+.sec-title { display:flex; align-items:baseline; gap:8px; margin:0 0 4px; }
+.sec-title .n { font-family:var(--font-mono); font-size:12px; color:var(--body-text-color-subdued); min-width:12px; }
+.sec-title b { font-size:14px; font-weight:500; }
+.sec-title span.muted { font-size:12px; margin-left:4px; }
+.muted { color:var(--body-text-color-subdued); font-weight:400; margin-left:8px; }
+.small { font-size:12px; margin-top:8px; }
 
 /* scenario + algorithm cards (radio / checkbox groups) */
-.cards .wrap { display:grid !important; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap:10px; }
-.cards .wrap label { margin:0 !important; padding:12px 14px !important; border-radius:12px !important;
-  border:1.5px solid var(--border-color-primary) !important; background:var(--block-background-fill) !important;
-  transition: all .15s ease; cursor:pointer; min-height:46px; font-weight:600; box-shadow:none !important; }
-.cards .wrap label:hover { border-color:var(--ss-a) !important; transform: translateY(-1px);
-  box-shadow:0 6px 16px -10px rgba(99,102,241,.6) !important; }
+.cards .wrap { display:grid !important; grid-template-columns: repeat(auto-fill, minmax(208px, 1fr)); gap:8px; }
+.cards .wrap label { margin:0 !important; padding:12px !important; border-radius:8px !important;
+  border:1px solid var(--border-color-primary) !important; background:var(--block-background-fill) !important;
+  transition: border-color .15s var(--ss-ease), background-color .15s var(--ss-ease); cursor:pointer;
+  min-height:48px; font-weight:400; box-shadow:none !important; }
+.cards .wrap label:hover { border-color: color-mix(in srgb, var(--body-text-color) 28%, transparent) !important; }
 .cards .wrap label.selected, .cards .wrap label:has(input:checked) { border-color:var(--ss-a) !important;
-  background: linear-gradient(135deg, rgba(99,102,241,.12), rgba(217,70,239,.10)) !important;
-  color: var(--body-text-color) !important; box-shadow: 0 0 0 3px rgba(99,102,241,.15) !important; }
+  background: var(--ss-a-soft) !important; color: var(--body-text-color) !important; box-shadow:none !important; }
+.cards .wrap label:has(input:focus-visible) { outline:2px solid var(--ss-a); outline-offset:2px; }
 .cards .wrap label.selected span, .cards .wrap label:has(input:checked) span { color: var(--body-text-color) !important; }
-.cards .wrap label span { line-height:1.35; }
-.algos .wrap { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+.cards .wrap label span { line-height:1.4; }
+.algos .wrap { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); }
 
 /* algorithm info */
-.algo-info { display:grid; grid-template-columns: repeat(auto-fill, minmax(240px,1fr)); gap:10px; }
-.algo-info.empty { display:block; opacity:.75; font-size:13.5px; padding:4px 2px; }
-.clear-note { font-size:13.5px; padding:4px 2px; line-height:1.5; }
-.clear-note ul { margin:6px 0 0 18px; }
-.algo-card { border-radius:14px; padding:12px 14px; border:1px solid var(--border-color-primary);
-  background:var(--block-background-fill); position:relative; overflow:hidden; }
-.algo-card::before { content:""; position:absolute; left:0; top:0; bottom:0; width:4px; background:var(--ss-a); }
-.algo-card.k-baseline::before { background:#64748b; }
-.algo-card.k-featured::before { background:linear-gradient(var(--ss-b),var(--ss-c)); }
-.algo-card.k-ssl::before { background:var(--ss-ok); }
-.algo-top { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:5px; }
-.algo-top b { font-size:15px; }
-.algo-desc { font-size:13px; opacity:.85; line-height:1.45; }
-.algo-card code { display:inline-block; margin-top:8px; font-size:11.5px; }
-.algo-note { grid-column:1/-1; font-size:12.5px; opacity:.75; }
-.tag { font-size:11px; font-weight:700; padding:3px 8px; border-radius:999px; white-space:nowrap; }
-.t-baseline { background:rgba(100,116,139,.15); color:#64748b; }
-.t-ssl { background:rgba(16,185,129,.14); color:#059669; }
-.t-featured { background:linear-gradient(135deg, rgba(139,92,246,.18), rgba(217,70,239,.18)); color:#a21caf; }
-.t-custom { background:rgba(245,158,11,.15); color:#b45309; }
+.algo-info { display:grid; grid-template-columns: repeat(auto-fill, minmax(240px,1fr)); gap:8px; }
+.algo-info.empty { display:block; color:var(--body-text-color-subdued); font-size:13px; padding:4px 0; }
+.clear-note { font-size:13px; padding:4px 0; line-height:1.5; }
+.clear-note ul { margin:8px 0 0 20px; }
+.algo-card { border-radius:12px; padding:12px 16px; border:1px solid var(--border-color-primary);
+  background:var(--block-background-fill); }
+.algo-card.k-featured { border-color: color-mix(in srgb, var(--ss-a) 40%, transparent); }
+.algo-top { display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:4px; }
+.algo-top b { font-size:14px; font-weight:500; }
+.algo-desc { font-size:13px; line-height:1.5; color:var(--body-text-color-subdued); }
+.algo-card code { display:inline-block; margin-top:8px; font-size:12px; }
+.algo-note { grid-column:1/-1; font-size:12px; color:var(--body-text-color-subdued); }
+.tag { font-family:var(--font-mono); font-size:11px; white-space:nowrap; color:var(--body-text-color-subdued); }
+.t-featured { color:var(--ss-a); }
+.t-custom { color:var(--ss-warn); }
 
-/* buttons */
-.launch button, button.launch { font-size:16px !important; font-weight:700 !important; min-height:48px;
-  background: linear-gradient(120deg, #4f46e5, #7c3aed 55%, #c026d3) !important; color:#fff !important;
-  border:none !important; box-shadow: 0 10px 24px -12px rgba(124,58,237,.8) !important; }
-.launch:hover { filter: brightness(1.07); }
+/* buttons: colours come from the theme (accent fill on light, off-white on dark) */
+.launch button, button.launch { font-size:15px !important; font-weight:500 !important; min-height:48px;
+  box-shadow:none !important; }
+button { transition: background-color .15s var(--ss-ease), border-color .15s var(--ss-ease), color .15s var(--ss-ease); }
+button:active { transform: scale(.98); }
 
 /* status banner */
-.status { border-radius:16px; padding:14px 18px; border:1px solid var(--border-color-primary);
+.status { border-radius:12px; padding:16px 20px; border:1px solid var(--border-color-primary);
   background: var(--block-background-fill); }
-.status-head { display:flex; align-items:center; gap:4px; font-size:15px; flex-wrap:wrap; }
-.status .dot { width:10px; height:10px; border-radius:50%; background:#94a3b8; margin-right:8px; }
-.status-running .dot, .status-stopping .dot, .status-pausing .dot { background:var(--ss-a); animation: pulse 1.4s infinite; }
-.status-done .dot { background:var(--ss-ok); } .status-stopped .dot { background:var(--ss-warn); }
-.status-paused .dot { background:#f59e0b; }
-.status-paused .bar > div { background: linear-gradient(90deg, #f59e0b, #fbbf24); animation:none; }
+.status-head { display:flex; align-items:center; gap:4px; font-size:14px; flex-wrap:wrap; }
+.status-head b { font-weight:500; }
+.status .dot { width:8px; height:8px; border-radius:50%; background:var(--body-text-color-subdued);
+  margin-right:8px; flex:none; }
+/* the one moving thing: a job is training right now */
+.status-running .dot { background:var(--ss-ok); animation: live 2s ease-in-out infinite; }
+.status-stopping .dot, .status-pausing .dot, .status-stopped .dot, .status-paused .dot { background:var(--ss-warn); }
+.status-done .dot { background:var(--ss-ok); }
 .status-error .dot { background:var(--ss-err); }
-@keyframes pulse { 0% { box-shadow:0 0 0 0 rgba(99,102,241,.6);} 70% { box-shadow:0 0 0 10px rgba(99,102,241,0);}
-  100% { box-shadow:0 0 0 0 rgba(99,102,241,0);} }
-.bar { height:8px; border-radius:99px; background:rgba(148,163,184,.25); margin:12px 0 8px; overflow:hidden; }
-.bar > div { height:100%; border-radius:99px; transition: width .6s ease;
-  background: linear-gradient(90deg, var(--ss-a), var(--ss-b), var(--ss-c)); background-size:200% 100%;
-  animation: flow 3s linear infinite; }
-.status-done .bar > div { background: linear-gradient(90deg, #10b981, #34d399); animation:none; }
-@keyframes flow { 0% { background-position:0 0; } 100% { background-position:200% 0; } }
-.status-foot { font-size:12.5px; opacity:.75; }
-.queue { display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; }
-.qchip { font-size:12px; font-weight:600; padding:4px 10px; border-radius:999px;
+@keyframes live { 50% { opacity:.35; } }
+@media (prefers-reduced-motion: reduce) { .status-running .dot { animation:none; } }
+.rd { margin-left:auto; font-family:var(--font-mono); font-size:12px; color:var(--body-text-color-subdued);
+  white-space:nowrap; }
+.rd b { color:var(--body-text-color); font-weight:500; }
+.bar { height:4px; border-radius:2px; background:var(--ss-line); margin:12px 0 8px; overflow:hidden; }
+.bar > div { height:100%; border-radius:2px; background:var(--ss-a); transition: width .6s var(--ss-ease); }
+.status-done .bar > div { background:var(--ss-ok); }
+.status-paused .bar > div, .status-stopped .bar > div { background:var(--ss-warn); }
+.status-foot { font-size:12px; color:var(--body-text-color-subdued); }
+.queue { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+.qchip { font-size:12px; font-weight:500; padding:4px 8px; border-radius:6px;
   border:1px solid var(--border-color-primary); position:relative; cursor:default; }
+.qchip:focus-visible { outline:2px solid var(--ss-a); outline-offset:2px; }
+.qchip .rd { margin-left:4px; font-weight:400; }
 /* run details when the pointer is on a chip (or it has keyboard focus) */
-.qcard { display:none; position:absolute; top:calc(100% + 6px); left:0; z-index:50; min-width:340px;
-  max-width:460px; padding:10px 12px; border-radius:12px; border:1px solid var(--border-color-primary);
+.qcard { display:none; position:absolute; top:calc(100% + 8px); left:0; z-index:50; min-width:340px;
+  max-width:460px; padding:12px; border-radius:8px; border:1px solid var(--border-color-primary);
   background:var(--background-fill-primary); color:var(--body-text-color); font-weight:400;
-  font-size:12px; line-height:1.45; box-shadow:0 10px 30px rgba(15,23,42,.18); white-space:normal; }
+  font-size:12px; line-height:1.5; box-shadow:0 8px 24px rgba(0,0,0,.12); white-space:normal; }
 .qcard > span { display:grid; grid-template-columns:96px 1fr; gap:8px; }
-.qcard b { opacity:.6; font-weight:600; }
+.qcard b { color:var(--body-text-color-subdued); font-weight:500; }
 .qchip:hover .qcard, .qchip:focus .qcard { display:block; }
-.q-running { border-color:var(--ss-a); color:var(--ss-a); background:rgba(99,102,241,.08); }
-.q-done { border-color:var(--ss-ok); color:#059669; background:rgba(16,185,129,.08); }
+.q-running { border-color:var(--ss-a); color:var(--ss-a); background:var(--ss-a-soft); }
+.q-done { color:var(--ss-ok); }
 .q-error { border-color:var(--ss-err); color:var(--ss-err); }
-.q-stopped, .q-cancelled { opacity:.6; }
-.q-paused, .q-waiting { border-color:#f59e0b; color:#b45309; background:rgba(245,158,11,.08); }
+.q-stopped, .q-cancelled { color:var(--body-text-color-subdued); }
+.q-paused, .q-waiting { color:var(--ss-warn); }
 
 /* download links (data: URLs, see download_link) styled as buttons */
 .dl-cell { min-width:0 !important; }
 .dl-btn { display:flex; align-items:center; justify-content:center; width:100%; min-height:40px;
-  padding:8px 14px; border-radius:var(--button-large-radius, 10px); font-weight:600; font-size:14px;
+  padding:8px 16px; border-radius:8px; font-weight:500; font-size:14px;
   border:1px solid var(--border-color-primary); background:var(--button-secondary-background-fill);
-  color:var(--button-secondary-text-color) !important; text-decoration:none !important; box-sizing:border-box; }
+  color:var(--button-secondary-text-color) !important; text-decoration:none !important; box-sizing:border-box;
+  transition: background-color .15s var(--ss-ease); }
 .dl-btn:hover { background:var(--button-secondary-background-fill-hover); }
 .dl-btn.disabled { opacity:.45; cursor:not-allowed; }
 
 /* axis Reset buttons: as tall as the number fields next to them */
 .axes-reset { align-self:stretch; min-height:60px; }
 
-/* KPI cards */
-.kpi-grid { display:grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap:10px; }
-.kpi-run { display:flex; align-items:center; gap:8px; font-size:13.5px; margin:10px 0 6px; }
+/* KPI cards: label, figure, what it compares to */
+.kpi-grid { display:grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap:8px; }
+.kpi-run { display:flex; align-items:center; gap:8px; font-size:13px; margin:12px 0 8px; }
 .kpi-run:first-child { margin-top:0; }
-.kpi-run .muted { font-size:12px; }
-.kpi-run-dot { width:10px; height:10px; border-radius:50%; display:inline-block; }
+.kpi-run b { font-weight:500; }
+.kpi-run .muted { font-size:12px; font-family:var(--font-mono); }
+.kpi-run-dot { width:8px; height:8px; border-radius:50%; display:inline-block; }
 .kpi-grid.four { grid-template-columns: repeat(4, minmax(0,1fr)); }
 @media (max-width: 900px) { .kpi-grid, .kpi-grid.four { grid-template-columns: repeat(2, minmax(0,1fr)); } }
-.kpi { border-radius:14px; padding:12px 14px; border:1px solid var(--border-color-primary);
-  background: var(--block-background-fill); position:relative; overflow:hidden; }
-.kpi::after { content:""; position:absolute; right:-30px; top:-30px; width:90px; height:90px; border-radius:50%;
-  opacity:.14; background: var(--kc, var(--ss-a)); }
-.kpi.a1 { --kc:#6366f1; } .kpi.a2 { --kc:#d946ef; } .kpi.a3 { --kc:#10b981; } .kpi.a4 { --kc:#f59e0b; }
-.kpi.a5 { --kc:#0ea5e9; }
-.kpi-label { font-size:11.5px; font-weight:700; letter-spacing:.05em; opacity:.6; }
-.kpi-value { font-size:26px; font-weight:800; letter-spacing:-.02em; margin-top:2px; color: var(--kc); }
-.kpi-value span { font-size:15px; margin-left:1px; opacity:.8; }
-.kpi-sub { font-size:12px; opacity:.6; min-height:16px; }
+.kpi { border-radius:12px; padding:12px 16px; border:1px solid var(--border-color-primary);
+  background: var(--block-background-fill); }
+.kpi-label { font-size:12px; color:var(--body-text-color-subdued); }
+.kpi-value { font-size:24px; font-weight:500; line-height:1.25; margin-top:4px; letter-spacing:-.01em; }
+.kpi.a1 .kpi-value { color:var(--ss-a); }
+.kpi-value span { font-size:14px; margin-left:2px; color:var(--body-text-color-subdued); }
+.kpi-sub { font-size:12px; color:var(--body-text-color-subdued); min-height:16px; margin-top:4px; }
 
 /* guide */
-.guide h2 { font-size:20px !important; margin:18px 0 10px !important; }
-.steps { display:grid; grid-template-columns: repeat(auto-fill, minmax(260px,1fr)); gap:10px; }
-.step { display:flex; gap:12px; border-radius:14px; padding:12px 14px; border:1px solid var(--border-color-primary);
+.guide h2 { font-size:18px !important; font-weight:500 !important; margin:24px 0 12px !important; }
+.steps { display:grid; grid-template-columns: repeat(auto-fill, minmax(260px,1fr)); gap:8px; }
+.step { display:flex; gap:12px; border-radius:12px; padding:12px 16px; border:1px solid var(--border-color-primary);
   background:var(--block-background-fill); }
-.step-n { width:30px; height:30px; flex:none; border-radius:10px; display:grid; place-items:center; color:#fff;
-  font-weight:800; background:linear-gradient(135deg,var(--ss-a),var(--ss-c)); }
-.step p { margin:3px 0 0 !important; font-size:13px; opacity:.8; }
-.algo-grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(280px,1fr)); gap:10px; }
+.step b { font-weight:500; }
+.step-n { width:24px; height:24px; flex:none; border-radius:6px; display:grid; place-items:center;
+  font-family:var(--font-mono); font-size:12px; color:var(--body-text-color-subdued);
+  border:1px solid var(--border-color-primary); }
+.step p { margin:4px 0 0 !important; font-size:13px; color:var(--body-text-color-subdued); }
+.algo-grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(280px,1fr)); gap:8px; }
 .tips li { margin:4px 0; font-size:14px; }
-.param-group { border-radius:14px !important; }
+.param-group { border-radius:12px !important; }
 /* run details */
 .details .dhead { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin:4px 0 12px; }
-.details h3 { margin:0 !important; font-size:18px !important; word-break:break-all; }
-.badge { font-size:12px; font-weight:700; padding:4px 10px; border-radius:999px; white-space:nowrap;
+.details h3 { margin:0 !important; font-size:16px !important; font-weight:500 !important; word-break:break-all; }
+.badge { font-size:12px; font-weight:500; padding:2px 8px; border-radius:6px; white-space:nowrap;
   border:1px solid var(--border-color-primary); }
-.b-finished { color:#059669; border-color:#10b981; background:rgba(16,185,129,.08); }
+.b-finished { color:var(--ss-ok); }
 .b-running { color:var(--ss-a); border-color:var(--ss-a); }
-.b-stopped, .b-interrupted, .b-partial { color:#b45309; border-color:#f59e0b; background:rgba(245,158,11,.08); }
+.b-stopped, .b-interrupted, .b-partial { color:var(--ss-warn); }
 .b-error { color:var(--ss-err); border-color:var(--ss-err); }
-.dgrid { display:grid; grid-template-columns: repeat(auto-fill, minmax(300px,1fr)); gap:10px; margin-top:12px; }
-.dcard { border-radius:14px; padding:12px 14px; border:1px solid var(--border-color-primary);
+.dgrid { display:grid; grid-template-columns: repeat(auto-fill, minmax(300px,1fr)); gap:8px; margin-top:12px; }
+.dcard { border-radius:12px; padding:12px 16px; border:1px solid var(--border-color-primary);
   background:var(--block-background-fill); }
-.dtitle { font-weight:700; margin-bottom:6px; }
+.dtitle { font-weight:500; margin-bottom:8px; }
 .dcard table { width:100%; border-collapse:collapse; font-size:13px; }
-.dcard td { padding:4px 4px; border-top:1px solid var(--border-color-primary); vertical-align:top; }
-.dcard td:first-child { opacity:.7; width:46%; }
+.dcard td { padding:4px; border-top:1px solid var(--border-color-primary); vertical-align:top; }
+.dcard td:first-child { color:var(--body-text-color-subdued); width:46%; }
 .dcard td:last-child { font-family: var(--font-mono); word-break:break-all; }
-.dcard tr.chg td:last-child { color:var(--ss-a); font-weight:700; }
-.dflt { display:block; font-weight:400; opacity:.6; font-size:11px; }
-.busy { display:flex; align-items:center; gap:12px; flex-wrap:wrap; border-radius:14px; padding:14px 16px;
+.dcard tr.chg td:last-child { color:var(--ss-a); font-weight:500; }
+.dflt { display:block; font-weight:400; color:var(--body-text-color-subdued); font-size:11px; }
+.busy { display:flex; align-items:center; gap:12px; flex-wrap:wrap; border-radius:12px; padding:12px 16px;
   border:1px solid var(--border-color-primary); background:var(--block-background-fill); font-size:14px; }
 .busy.err { border-color:var(--ss-err); display:block; }
-.busy pre { white-space:pre-wrap; font-size:11.5px; max-height:220px; overflow:auto; }
-.spinner { width:18px; height:18px; border-radius:50%; flex:none; border:3px solid rgba(99,102,241,.25);
+.busy.err b { font-weight:500; color:var(--ss-err); }
+.busy pre { white-space:pre-wrap; font-size:12px; max-height:220px; overflow:auto; }
+.spinner { width:16px; height:16px; border-radius:50%; flex:none; border:2px solid var(--ss-line);
   border-top-color:var(--ss-a); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 """
@@ -2032,7 +2052,7 @@ def build_app():
 
         with gr.Tabs() as main_tabs:
             # ======================================================== EXPERIMENT
-            with gr.Tab("🧪 Experiment", id="experiment"):
+            with gr.Tab("Experiment", id="experiment"):
                 with gr.Row(equal_height=False):
                     # ---------------------------------------- left: configuration
                     with gr.Column(scale=5, min_width=380):
@@ -2061,12 +2081,12 @@ def build_app():
                                 client_fraction = gr.Slider(0.01, 1.0, value=v["server.client_fraction"],
                                                             step=0.01, label="Clients per round C")
                             fast = gr.Checkbox(
-                                _is_fast(v), label="⚡ Fast GPU mode",
+                                _is_fast(v), label="Fast GPU mode",
                                 info="Augmentation on the GPU + bf16 precision + cuDNN benchmark, for large GPUs (A100 / H100 / "
                                      "RTX PRO class), where CPU augmentation is the bottleneck. On small GPUs "
                                      "(T4, laptops) it gains little. Same augmentations, but not bit-identical "
                                      "to the CPU pipeline: keep it off to reproduce earlier runs.")
-                        with gr.Accordion("🎛️  Algorithm parameters", open=False):
+                        with gr.Accordion("Algorithm parameters", open=False):
                             gr.Markdown("Defaults come from the papers. Each run's `config.yaml` records "
                                         "every value it used, defaults included.", elem_classes="muted")
 
@@ -2089,7 +2109,7 @@ def build_app():
                                             param_fields.append((algo, key, kind, comp))
                                 param_groups[algo] = grp
 
-                        with gr.Accordion("🗂️  Data & augmentation", open=False):
+                        with gr.Accordion("Data & augmentation", open=False):
                             with gr.Row():
                                 dataset = gr.Dropdown(DATASETS.names(), value=v["data.dataset"], label="Dataset")
                                 partitioner = gr.Dropdown(PARTITIONERS.names(), value=v["data.partitioner"],
@@ -2136,7 +2156,7 @@ def build_app():
                                                       info="0 = none · paper 0.05 · official: share of train")
                                 test_ratio = gr.Number(v["data.test_ratio"], label="Test share (resplit)",
                                                        info="paper 0.15")
-                        with gr.Accordion("🧠  Model & local training", open=False):
+                        with gr.Accordion("Model & local training", open=False):
                             with gr.Row():
                                 model_name = gr.Dropdown(MODELS.names(), value=v["model.name"], label="Model")
                                 norm = gr.Dropdown(["gn", "bn", "none"], value=v["model.norm"],
@@ -2171,7 +2191,7 @@ def build_app():
                                                             "Linux). Check with --bench first")
                             model_params = gr.Code(v["model.params"], language="json",
                                                    label="Model parameters (JSON)", lines=2)
-                        with gr.Accordion("🖥️  Server & run", open=False):
+                        with gr.Accordion("Server & run", open=False):
                             with gr.Row():
                                 aggregator = gr.Dropdown(AGGREGATORS.names(), value=v["server.aggregator"],
                                                          label="Aggregator")
@@ -2180,9 +2200,9 @@ def build_app():
                                 checkpoint_every = gr.Number(
                                     v["server.checkpoint_every"], precision=0,
                                     label="Checkpoint every k rounds",
-                                    info="lets ⏯ Resume continue after a crash / disconnect; 0 = only on ⏸ Pause")
+                                    info="lets Resume continue after a crash / disconnect; 0 = only on Pause")
                             parallel_n = gr.Number(1, precision=0, minimum=1, maximum=16, label="Parallel runs",
-                                                   info="ticked algorithms (and ⏯ Resume) runs at the same time, each in its own process; 2-4 on an A100 / H100 (the GPU waits on Python with small batches), 1 on small GPUs")
+                                                   info="ticked algorithms (and Resume) runs at the same time, each in its own process; 2-4 on an A100 / H100 (the GPU waits on Python with small batches), 1 on small GPUs")
                             server_params = gr.Code(v["server.params"], language="json",
                                                     label="Aggregator parameters (JSON)", lines=2)
                             with gr.Row():
@@ -2196,14 +2216,14 @@ def build_app():
                     # ---------------------------------------- right: dashboard
                     with gr.Column(scale=7, min_width=480):
                         with gr.Row():
-                            run_btn = gr.Button("🚀  Launch", variant="primary", elem_classes="launch", scale=3)
-                            queue_btn = gr.Button("➕  Add to queue", scale=1)
-                            pause_btn = gr.Button("⏸  Pause", scale=1)
-                            resume_btn = gr.Button("⏯  Resume", scale=1)
-                            stop_btn = gr.Button("■  Stop", variant="stop", scale=1)
-                            preview_btn = gr.Button("🧩  Preview split", scale=1)
-                            speed_btn = gr.Button("⏱️  Speed check", scale=1)
-                            save_btn = gr.Button("💾  Save preset", scale=1)
+                            run_btn = gr.Button("Launch", variant="primary", elem_classes="launch", scale=3)
+                            queue_btn = gr.Button("Add to queue", scale=1)
+                            pause_btn = gr.Button("Pause", scale=1)
+                            resume_btn = gr.Button("Resume", scale=1)
+                            stop_btn = gr.Button("Stop", variant="stop", scale=1)
+                            preview_btn = gr.Button("Preview split", scale=1)
+                            speed_btn = gr.Button("Speed check", scale=1)
+                            save_btn = gr.Button("Save preset", scale=1)
                         with gr.Group(visible=False) as resume_box:
                             gr.Markdown("**Resume** — paused runs continue after their last saved round "
                                         "(checkpoint); queued runs that never started begin at round 1. "
@@ -2213,7 +2233,7 @@ def build_app():
                             resume_pick = gr.Dropdown([], value=[], multiselect=True,
                                                       label="Runs to continue (in this order: oldest first)")
                             with gr.Row():
-                                resume_go = gr.Button("▶  Resume selected", variant="primary", scale=2)
+                                resume_go = gr.Button("Resume selected", variant="primary", scale=2)
                                 resume_cancel = gr.Button("Cancel", scale=1)
                         notice = gr.Markdown("", visible=False)
                         status = gr.HTML(render_status(ctrl.snapshot()))
@@ -2222,7 +2242,7 @@ def build_app():
                                                      visible=len(ctrl.snapshot()["plan"]) > 1)
                         kpis = gr.HTML(render_kpis(ctrl.snapshot()))
                         with gr.Tabs() as dash_tabs:
-                            with gr.Tab("📈  Live charts", id="charts"):
+                            with gr.Tab("Live charts", id="charts"):
                                 with gr.Row():
                                     live_smooth = gr.Dropdown(SMOOTH_CHOICES, value=LIVE_VIEW["smooth"],
                                                               label="Moving average of the test accuracy",
@@ -2255,7 +2275,7 @@ def build_app():
                                                           color_title=" ")
                             # render_children: mount the chart at page load. A chart first mounted
                             # while data is arriving drew its bars without colours.
-                            with gr.Tab("🧩  Data split", id="partition", render_children=True):
+                            with gr.Tab("Data split", id="partition", render_children=True):
                                 part_stats = gr.HTML('<div class="algo-info empty">Press <b>Preview split</b> '
                                                      'to see how the data is divided between clients.</div>')
                                 part_plot = gr.BarPlot(pd.DataFrame({"client": pd.Series(dtype="str"),
@@ -2264,7 +2284,7 @@ def build_app():
                                                        x="client", y="samples", color="class",
                                                        title="Samples per client, coloured by class",
                                                        height=360, sort="x")
-                            with gr.Tab("⏱️  Speed check", id="speed"):
+                            with gr.Tab("Speed check", id="speed"):
                                 speed_info = gr.HTML(
                                     '<div class="algo-info empty">Press <b>Speed check</b> to time a few rounds of '
                                     'the current settings with each speed option (baseline, cuDNN benchmark, '
@@ -2273,17 +2293,17 @@ def build_app():
                                     'is timed.</div>')
                                 speed_table = gr.Dataframe(pd.DataFrame(), label="Speed per setting",
                                                            wrap=True, interactive=False)
-                            with gr.Tab("📜  Log", id="log"):
+                            with gr.Tab("Log", id="log"):
                                 log = gr.Code("", language=None, label="Log", lines=22, max_lines=22)
-                            with gr.Tab("🔢  Metrics", id="metrics"):
+                            with gr.Tab("Metrics", id="metrics"):
                                 metrics = gr.Dataframe(pd.DataFrame(), label="Per-round metrics (newest first)",
                                                        wrap=True, max_height=480)
-                            with gr.Tab("🧾  Config", id="config"):
+                            with gr.Tab("Config", id="config"):
                                 yaml_view = gr.Code(language="yaml", label="Generated YAML (one document per run)",
                                                     lines=24)
 
             # ======================================================== GRID
-            with gr.Tab("🗺️ Thesis grid", id="grid"):
+            with gr.Tab("Thesis grid", id="grid"):
                 gr.HTML('<div class="algo-info empty">Run every dataset × label ratio × algorithm from a grid '
                         'file. Finished runs are skipped, so a stopped grid continues where it ended.</div>')
                 with gr.Row():
@@ -2301,25 +2321,25 @@ def build_app():
                     grid_parallel = gr.Number(1, precision=0, minimum=1, maximum=16, label="Parallel runs",
                                               info="runs at the same time, each in its own process; 2-4 on an A100 / H100 (the GPU waits on Python with small batches), 1 on small GPUs", scale=1)
                 with gr.Row():
-                    grid_preview_btn = gr.Button("🔍  Preview runs", scale=1)
-                    grid_run_btn = gr.Button("🚀  Run grid", variant="primary", elem_classes="launch", scale=2)
-                    grid_pause_btn = gr.Button("⏸  Pause", scale=1)
-                    grid_stop_btn = gr.Button("■  Stop", variant="stop", scale=1)
+                    grid_preview_btn = gr.Button("Preview runs", scale=1)
+                    grid_run_btn = gr.Button("Run grid", variant="primary", elem_classes="launch", scale=2)
+                    grid_pause_btn = gr.Button("Pause", scale=1)
+                    grid_stop_btn = gr.Button("Stop", variant="stop", scale=1)
                 grid_status = gr.HTML(render_status(ctrl.snapshot()))
                 grid_table = gr.Dataframe(pd.DataFrame(), label="Runs", wrap=True, max_height=420)
                 grid_plot = gr.LinePlot(_typed([]), x="round", y="value",
                                         color="run", title="Test accuracy of the grid runs", y_lim=[0, 1],
                                         y_title="accuracy",
                                         height=320)
-                with gr.Accordion("📜  Log", open=False):
+                with gr.Accordion("Log", open=False):
                     grid_log = gr.Code("", language=None, lines=16, max_lines=16)
 
             # ======================================================== RESULTS
-            with gr.Tab("🏆 Results", id="results"):
+            with gr.Tab("Results", id="results"):
                 with gr.Row():
                     runs_dir = gr.Textbox(v["output_dir"], label="Runs folder", scale=4)
-                    refresh_btn = gr.Button("🔄  Refresh", scale=1)
-                    clear_open_btn = gr.Button("🗑️  Clear runs", variant="stop", scale=1)
+                    refresh_btn = gr.Button("Refresh", scale=1)
+                    clear_open_btn = gr.Button("Clear runs", variant="stop", scale=1)
                 with gr.Row():
                     f_dataset = gr.Dropdown([], value=[], multiselect=True, label="Dataset filter", scale=2)
                     f_algo = gr.Dropdown([], value=[], multiselect=True, label="Algorithm filter", scale=2)
@@ -2328,10 +2348,10 @@ def build_app():
                 res_kpis = gr.HTML("")
                 board_runs = gr.State([])                  # run folders in leaderboard row order
                 with gr.Tabs() as res_tabs:
-                    with gr.Tab("🥇  Leaderboard", id="board"):
-                        gr.Markdown("Click a row to open its details. ⚡ = Fast GPU mode.", elem_classes="muted")
+                    with gr.Tab("Leaderboard", id="board"):
+                        gr.Markdown("Click a row to open its details. (fast) = Fast GPU mode", elem_classes="muted")
                         board = gr.Dataframe(leaderboard([]), wrap=False, max_height=460, interactive=False)
-                    with gr.Tab("🔍  Run details", id="details", render_children=True):
+                    with gr.Tab("Run details", id="details", render_children=True):
                         detail_pick = gr.Dropdown([], value=None, label="Run", info="newest first")
                         detail_html = gr.HTML('<div class="algo-info empty">Pick a run, or click a row in the '
                                               'leaderboard.</div>')
@@ -2346,7 +2366,7 @@ def build_app():
                             # data: links instead of gr.DownloadButton (see download_link)
                             dl_run_cfg, dl_run_metrics, dl_run_summary = (
                                 gr.HTML(h, elem_classes="dl-cell") for h in run_file_links(None))
-                    with gr.Tab("📈  Curves", id="curves"):
+                    with gr.Tab("Curves", id="curves"):
                         with gr.Row():
                             run_select = gr.Dropdown([], value=[], multiselect=True,
                                                      label="Runs to plot (top 5 are pre-selected)", scale=4)
@@ -2365,7 +2385,7 @@ def build_app():
                             curve_reset = gr.Button("↺  Reset", scale=1, min_width=90, elem_classes="axes-reset")
                         curve_plot = gr.LinePlot(_typed([]), x="round",
                                                  y="value", color="run", height=380)
-                    with gr.Tab("🎓  Thesis table", id="thesis"):
+                    with gr.Tab("Thesis table", id="thesis"):
                         gr.Markdown("One row per algorithm, one column per dataset · labels · α, from finished "
                                     "runs (latest run of each name). Runs repeated with other seeds "
                                     "(grid `seeds`) are averaged: **mean ± std**, as in the FedLabel paper. "
@@ -2380,7 +2400,7 @@ def build_app():
                             dl_csv = gr.HTML(download_link("Leaderboard CSV"), elem_classes="dl-cell")
                             dl_tex = gr.HTML(download_link("Thesis table LaTeX"), elem_classes="dl-cell")
                         latex_view = gr.Code("", language="latex", label="LaTeX", lines=12)
-                    with gr.Tab("🗑️  Clear runs", id="clear"):
+                    with gr.Tab("Clear runs", id="clear"):
                         gr.Markdown("Delete previous run folders from the runs folder above. Deleting is "
                                     "**permanent**. A run that is still running is never deleted. The "
                                     "grid runs a deleted run again the next time.", elem_classes="muted")
@@ -2391,14 +2411,14 @@ def build_app():
                             clear_unfin_btn = gr.Button("Select unfinished", size="sm")
                             clear_all_btn = gr.Button("Select all", size="sm")
                             clear_none_btn = gr.Button("Clear selection", size="sm")
-                        clear_btn = gr.Button("🗑️  Delete selected runs", variant="stop")
+                        clear_btn = gr.Button("Delete selected runs", variant="stop")
                         clear_msg = gr.HTML("")
                         with gr.Row(visible=False) as clear_confirm_row:
                             clear_yes = gr.Button("Yes, delete permanently", variant="stop")
                             clear_no = gr.Button("Cancel")
 
             # ======================================================== GUIDE
-            with gr.Tab("📘 Guide", id="guide"):
+            with gr.Tab("Guide", id="guide"):
                 gr.HTML(render_guide())
 
         # ============================================================ wiring
@@ -2480,7 +2500,7 @@ def build_app():
         params_state.change(show_yaml, cfg_inputs, yaml_view)
 
         def warn(msg):
-            return gr.update(value=f"⚠️ {msg}", visible=True)
+            return gr.update(value=f"{msg}", visible=True)
 
         def on_save(*vals):
             try:
@@ -2490,7 +2510,7 @@ def build_app():
             path = CONFIG_DIR / f"{cfg.name}.yaml"
             CONFIG_DIR.mkdir(exist_ok=True)
             cfg.save(path)
-            return (gr.update(value=f"💾 Saved preset **{path.name}** (first selected algorithm).", visible=True),
+            return (gr.update(value=f"Saved preset **{path.name}** (first selected algorithm).", visible=True),
                     gr.update(choices=preset_choices(list_presets())))
 
         save_btn.click(on_save, cfg_inputs, [notice, preset])
@@ -2679,7 +2699,7 @@ def build_app():
             parallel job starts them as soon as a slot is free, so the GPU is not left with
             one run while more experiments wait."""
             if not ctrl.running:
-                return warn("Nothing is running — press 🚀 Launch to start these runs.")
+                return warn("Nothing is running — press Launch to start these runs.")
             if ctrl.kind != "experiment":
                 return warn("A grid is running — runs can only be added to an Experiment job.")
             try:
@@ -2693,15 +2713,15 @@ def build_app():
             names = ", ".join(f"`{c.name}`" for c in cfgs[:n])
             how = (f"they start as soon as one of the {ctrl.parallel} parallel slots is free"
                    if ctrl.parallel > 1 else "they start after the runs before them")
-            return gr.update(value=f"➕ Added {n} run(s) to the queue: {names} — {how}.", visible=True)
+            return gr.update(value=f"Added {n} run(s) to the queue: {names} — {how}.", visible=True)
 
         queue_btn.click(on_add_queue, cfg_inputs, notice, show_progress="hidden")
 
         def on_stop():
             if speed.stop():
-                return gr.update(value="⏹ Stopping the speed check after the current setting …", visible=True)
+                return gr.update(value="Stopping the speed check after the current setting …", visible=True)
             if ctrl.stop():
-                return gr.update(value="⏹ Stopping after the current round …", visible=True)
+                return gr.update(value="Stopping after the current round …", visible=True)
             return gr.update(value="Nothing is running.", visible=True)
 
         stop_btn.click(on_stop, None, notice)
@@ -2709,8 +2729,8 @@ def build_app():
         # ------------------------------------------------------ pause / resume
         def on_pause():
             if ctrl.pause():
-                return gr.update(value="⏸ Pausing after the current round — a checkpoint is saved, "
-                                       "then **⏯ Resume** continues from there.", visible=True)
+                return gr.update(value="Pausing after the current round — a checkpoint is saved, "
+                                       "then **Resume** continues from there.", visible=True)
             if ctrl.running:
                 return gr.update(value="Already stopping.", visible=True)
             return gr.update(value="Nothing is running.", visible=True)
@@ -2898,9 +2918,9 @@ def build_app():
             best = max((r["best_acc"] or 0 for r in sel), default=0)
             n_fin = sum(r["finished"] for r in sel)
             kp = ('<div class="kpi-grid four">'
-                  + _kpi("Runs", str(len(sel)), f"{n_fin} finished · {len(sel) - n_fin} partial", "a1")
+                  + _kpi("Runs", str(len(sel)), f"{n_fin} finished · {len(sel) - n_fin} partial", "a0")
                   + _kpi("Best accuracy", f"{100 * best:.1f}<span>%</span>" if sel else "—",
-                         next((r["base"] for r in sel if r["best_acc"] == best), ""), "a2")
+                         next((r["base"] for r in sel if r["best_acc"] == best), ""), "a1")
                   + _kpi("Datasets", str(len({r['dataset'] for r in sel})),
                          ", ".join(sorted({r['dataset'] for r in sel}))[:60], "a3")
                   + _kpi("Algorithms", str(len({r['variant'] for r in sel})), "", "a4") + "</div>")
@@ -2939,7 +2959,7 @@ def build_app():
                 return '<div class="algo-info empty">Select one or more runs first.</div>', gr.update(visible=False)
             listing = "".join(f"<li><code>{html.escape(n)}</code></li>" for n in picked[:12])
             more = f"<li>… and {len(picked) - 12} more</li>" if len(picked) > 12 else ""
-            return (f'<div class="clear-note">⚠️ Permanently delete <b>{len(picked)}</b> run folder(s) from '
+            return (f'<div class="clear-note">Permanently delete <b>{len(picked)}</b> run folder(s) from '
                     f'<code>{html.escape(str(Path(d).resolve()))}</code>? This cannot be undone.'
                     f'<ul>{listing}{more}</ul></div>', gr.update(visible=True))
 
@@ -3114,8 +3134,7 @@ def launch(data_dir: Optional[str] = None, runs_dir: Optional[str] = None,
     print(f"[ssfl] SSFL Studio, build {code_version()}", flush=True)
     app = build_app()
     app.queue(default_concurrency_limit=8)
-    kwargs.setdefault("theme", gr.themes.Soft(**THEME_ARGS, font=[gr.themes.GoogleFont("Inter"),
-                                                                  "ui-sans-serif", "system-ui", "sans-serif"]))
+    kwargs.setdefault("theme", make_theme())
     kwargs.setdefault("css", CSS)
     return app.launch(**kwargs)
 
