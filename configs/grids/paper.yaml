@@ -1,0 +1,44 @@
+# The FedLabel paper's experiments (Cho et al., ICCV 2023) with the paper's evaluation, for every
+# dataset of the ADD: Table 3 (alpha 0.1, 20 % / 5 % labels), Fig. 4 (alpha 0.1, 50 % / 20 % labels),
+# Table 4 (alpha 1, 20 % / 5 % labels), with FedAvg on the same labels (lower bound) and FedAvg with
+# 100 % labels (upper bound). Presets: configs/paper_*.yaml (80/5/15 re-split + validation set).
+# Results > Thesis table: "At the best validation round", mean ± std over the 3 seeds; ratios with
+# "÷ FedAvg with the same labels" / "÷ FedAvg with 100 % labels". Run names end in _ps.
+# All seed-42 runs come first (24 runs), then seeds 43 and 44; OrganAMNIST first in each pass.
+#   python -m ssfl --grid configs/grids/paper.yaml --dry-run
+seeds: [42, 43, 44]
+
+common:
+  data.augment_device: gpu
+  strategy.cudnn_benchmark: true
+
+algorithms:
+  fedavg: {}
+  fedlabel:                       # tau / tau' per dataset: algorithm_params below
+    beta: 0.5
+    lambda0: 1.0
+    lambda_u: 1.0
+    confidence: variance
+    selection: adaptive
+    unsup_reduction: batch
+    weight_by_used: true
+
+experiments:
+  # OrganAMNIST: Table 3 / Fig. 4b (alpha 0.1), Table 4 (alpha 1), FedAvg 100 %
+  - {config: configs/paper_organamnist.yaml, labeled_ratio: [0.05, 0.2], alpha: [0.1],
+     algorithm_params: {fedlabel: {sup_steps: 30, unsup_steps: 30}}}
+  - {config: configs/paper_organamnist.yaml, labeled_ratio: [0.05], alpha: [1.0],
+     algorithm_params: {fedlabel: {sup_steps: 30, unsup_steps: 30}}}
+  - {config: configs/paper_organamnist.yaml, labeled_ratio: [1.0], alpha: [0.1, 1.0], algorithms: [fedavg]}
+  # PathMNIST (not in the paper; same setting as OrganAMNIST)
+  - {config: configs/paper_pathmnist.yaml, labeled_ratio: [0.05, 0.2], alpha: [0.1],
+     algorithm_params: {fedlabel: {sup_steps: 30, unsup_steps: 30}}}
+  - {config: configs/paper_pathmnist.yaml, labeled_ratio: [0.05], alpha: [1.0],
+     algorithm_params: {fedlabel: {sup_steps: 30, unsup_steps: 30}}}
+  - {config: configs/paper_pathmnist.yaml, labeled_ratio: [1.0], alpha: [0.1, 1.0], algorithms: [fedavg]}
+  # CIFAR-10: Table 3 / Fig. 4a (alpha 0.1), Table 4 (alpha 1), FedAvg 100 %
+  - {config: configs/paper_cifar10.yaml, labeled_ratio: [0.2, 0.5], alpha: [0.1],
+     algorithm_params: {fedlabel: {sup_steps: 15, unsup_steps: 15}}}
+  - {config: configs/paper_cifar10.yaml, labeled_ratio: [0.2], alpha: [1.0],
+     algorithm_params: {fedlabel: {sup_steps: 15, unsup_steps: 15}}}
+  - {config: configs/paper_cifar10.yaml, labeled_ratio: [1.0], alpha: [0.1, 1.0], algorithms: [fedavg]}

@@ -20,7 +20,8 @@ Grid file layout::
         seeds: [0, 1, 2]                    # optional, per experiment (overrides the top-level list)
     seeds: [0]                              # optional: repeat every run with these seeds
 
-Every run is named ``<dataset>_<algorithm>_l<ratio>_a<alpha>[_<tag>][_s<seed>]``; the
+Every run is named ``<dataset>_<algorithm>_l<ratio>_a<alpha>[_<tag>][_ps][_s<seed>]``; ``_ps`` marks the
+FedLabel paper's evaluation protocol (``data.holdout=resplit``, see :func:`protocol_suffix`); the
 ``_s<seed>`` suffix is left out for the preset's own seed, so adding seeds to a grid keeps
 the runs already done. The FedLabel paper averages 3 seeds (appendix A); the Results tab
 shows the mean and standard deviation over seeds. A run whose name
@@ -56,6 +57,16 @@ def _ratio_tag(r: float) -> str:
     return f"{r:g}".replace(".", "p")
 
 
+#: Run-name suffix of the FedLabel paper's evaluation protocol (data.holdout=resplit: 80/5/15 split with a
+#: validation set). Its runs differ from the ADD's (official test set) without differing in name otherwise,
+#: so the suffix keeps both in one runs folder without one being skipped as "finished" for the other.
+PAPER_PROTOCOL_SUFFIX = "_ps"
+
+
+def protocol_suffix(holdout: Optional[str]) -> str:
+    return PAPER_PROTOCOL_SUFFIX if holdout == "resplit" else ""
+
+
 def expand_grid(path: str | Path, extra: Optional[Sequence[str]] = None
                 ) -> List[Tuple[str, ExperimentConfig]]:
     spec = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
@@ -88,14 +99,15 @@ def expand_grid(path: str | Path, extra: Optional[Sequence[str]] = None
             strat["name"] = algo
             strat["params"] = params
             dataset = r["data"].get("dataset", "data")
+            r["seed"] = int(seed)
+            r = apply_overrides(r, list(extra or []))
             name = f"{dataset}_{algo}_l{_ratio_tag(ratio)}_a{_ratio_tag(alpha)}"
             if exp.get("tag"):
                 name += f"_{exp['tag']}"
-            r["seed"] = int(seed)
+            name += protocol_suffix(r.get("data", {}).get("holdout"))
             if int(seed) != base_seed:
                 name += f"_s{int(seed)}"
             r["name"] = name
-            r = apply_overrides(r, list(extra or []))
             runs.append((seeds.index(seed), name, ExperimentConfig.from_dict(r)))
     # the whole grid with the first seed, then again with the second, ...: an interrupted
     # grid has complete tables for the seeds it finished

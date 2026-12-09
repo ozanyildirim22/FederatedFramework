@@ -1,0 +1,47 @@
+# FedLabel paper setting (Cho et al., ICCV 2023), OrganAMNIST, cross-silo.
+# From the paper: ResNet-18, 10 clients, 30 % per round, Dirichlet alpha 0.1, 5 % / 20 % labels,
+# uniform random labeled split, beta 0.5, lambda_0 = 1, eq. 8-9 averaging, r_k weights, and the
+# paper's evaluation (80 / 5 / 15 re-split, test accuracy at the best validation round, 3 seeds).
+# Not given in the paper (test1 implementation's values): batch 20, lr 0.01, BatchNorm, 28x28,
+# tau = tau' = 30 SGD steps; the baselines take the same 30 local steps. No horizontal flips
+# (left / right organ classes). Rounds: the paper's OrganAMNIST curves run to 1,000.
+name: paper_organamnist
+seed: 42
+device: auto
+data:
+  dataset: organamnist
+  root: ./data
+  image_size: 28
+  partitioner: dirichlet
+  alpha: 0.1
+  labeled_ratio: 0.05
+  batch_size: 20
+  unlabeled_batch_ratio: 1
+  holdout: resplit
+  val_ratio: 0.05
+  test_ratio: 0.15
+model:
+  name: resnet18
+  norm: bn
+strategy:
+  name: fedlabel
+  local_epochs: 1
+  local_steps: 30
+  lr: 0.01
+  cudnn_benchmark: true
+  params:
+    beta: 0.5
+    lambda0: 1.0
+    lambda_u: 1.0
+    sup_steps: 30
+    unsup_steps: 30
+    confidence: variance
+    selection: adaptive
+    unsup_reduction: batch
+    weight_by_used: true
+server:
+  aggregator: fedavg
+  rounds: 1000
+  num_clients: 10
+  client_fraction: 0.3
+  eval_every: 5

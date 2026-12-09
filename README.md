@@ -104,9 +104,24 @@ Like the paper, the main runs use 3 seeds: 146 runs with seed 42 (the presets' s
 (386 in total). The Results tab averages seeds (mean ± std); `seeds: [42]` gives a single pass.
 
 The paper's test protocol (appendix A) is optional: `data.holdout=resplit data.val_ratio=0.05`
-pools all splits and re-divides them 80% train / 5% validation / 15% test. Any run with a
-validation set (`data.val_ratio > 0`) also records `val_*` metrics and the test accuracy at the
-best validation round. Every round records the local training time per client (`client_s`) and
+(GUI: the **FedLabel paper evaluation** box in the Experiment and Thesis grid tabs) pools all splits
+and re-divides them 80% train / 5% validation / 15% test. Any run with a validation set
+(`data.val_ratio > 0`) also records `val_*` metrics and the test accuracy at the best validation
+round. Runs with the re-split end in `_ps`, so both protocols can share a runs folder; the Results
+tab's thesis table gives them their own columns ("paper split").
+
+### FedLabel paper replication
+
+`configs/paper_cifar10.yaml`, `configs/paper_organamnist.yaml` and `configs/paper_pathmnist.yaml`
+use the paper's setting (models, clients and participation — 30 % of the OrganAMNIST clients per
+round —, Dirichlet α, labels, β 0.5, r_k weights, eq. 8-9 averaging) with its evaluation (80/5/15
+re-split and a validation set), and the test1 implementation's values for what the paper does not
+state (batch 20, lr 0.01, BatchNorm, τ = τ′ = 15 / 30 steps, also as the baselines' local steps).
+PathMNIST is not in the paper; it copies the OrganAMNIST setting. `configs/grids/paper.yaml` runs
+the paper's Tables 3-4 and Fig. 4 for the three datasets with FedAvg on the same labels and with
+100 % labels, 3 seeds (72 runs, seed 42 first). In Results > Thesis table pick *At the best
+validation round* (the paper's number, mean ± std over seeds) and *÷ FedAvg with the same labels* /
+*÷ FedAvg with 100 % labels* for the ratios. Every round records the local training time per client (`client_s`) and
 the server's own time (`server_s`), as in the paper's computation-cost table (Table 7).
 
 ```bash

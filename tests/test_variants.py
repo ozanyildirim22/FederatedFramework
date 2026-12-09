@@ -804,3 +804,59 @@ def test_clear_runs_cli(tmp_path, monkeypatch):
     assert len(list(tmp_path.iterdir())) == 2
     main(["--clear-runs", "--runs-dir", str(tmp_path), "--algorithm", "fedlabel", "--yes"])
     assert [p.name for p in tmp_path.iterdir()] == ["b_fedavg_20261101-000000"]
+
+
+def test_paper_protocol_run_names_and_presets():
+    """data.holdout=resplit (the FedLabel paper's 80/5/15 evaluation) adds _ps before the seed suffix,
+    so paper-protocol runs never collide with official-test-set runs; other names are unchanged."""
+    from ssfl.grid import expand_grid
+    root = Path(__file__).resolve().parent.parent
+    add = dict(expand_grid(root / "configs/grids/add/2_fedlabel_medmnist.yaml"))
+    assert "organamnist_fedlabel_l0p05_a0p1" in add
+    paper = dict(expand_grid(root / "configs/grids/paper.yaml"))
+    assert len(paper) == 72
+    c = paper["organamnist_fedlabel_l0p05_a0p1_ps_s43"]
+    assert (c.data.holdout, c.data.val_ratio, c.data.test_ratio) == ("resplit", 0.05, 0.15)
+    assert c.server.client_fraction == 0.3 and c.strategy.params["sup_steps"] == 30 and c.seed == 43
+    assert paper["cifar10_fedavg_l1_a1_ps"].strategy.local_steps == 15        # same local updates
+    over = dict(expand_grid(root / "configs/grids/add/1_fedavg.yaml",
+                            ["data.holdout=resplit", "data.val_ratio=0.05"]))
+    assert "organamnist_fedavg_l0p05_a0p1_ps" in over
+
+
+def test_thesis_table_values_ratios_and_protocol_columns():
+    pytest.importorskip("gradio")
+    from ssfl import gui
+
+    def r(variant, labels, protocol="add", **vals):
+        base = f"{variant}_{labels}_{protocol}"
+        out = {"base": base, "group": base, "seed": 42, "dataset": "organamnist", "labels": labels, "alpha": 0.1,
+               "protocol": protocol, "variant": variant, "finished": True, "mtime": 1,
+               "best_acc": 0.9, "last50_acc": None, "test_at_val": None, "final_acc": None}
+        out.update(vals)
+        return out
+    runs = [r("FedAvg", 0.05, last50_acc=0.50), r("FedAvg", 1.0, last50_acc=0.60),
+            r("FedLabel", 0.05, last50_acc=0.57),
+            r("FedAvg", 0.05, "paper", test_at_val=0.42), r("FedAvg", 1.0, "paper", test_at_val=0.71),
+            r("FedLabel", 0.05, "paper", test_at_val=0.69)]
+    t = gui.thesis_table(runs, "last50")
+    assert t.loc[t.algorithm == "FedLabel", "organamnist 5% α0.1"].item() == 57.0
+    low = gui.thesis_table(runs, "last50", "low")
+    assert abs(low.loc[low.algorithm == "FedLabel", "organamnist 5% α0.1"].item() - 0.57 / 0.50) < 1e-3
+    full = gui.thesis_table(runs, "last50", "full")
+    assert abs(full.loc[full.algorithm == "FedLabel", "organamnist 5% α0.1"].item() - 0.57 / 0.60) < 1e-3
+    val = gui.thesis_table(runs, "val", "full")              # paper columns only have val values
+    col = "organamnist 5% α0.1 (paper split)"
+    assert sorted(val.columns) == sorted(["algorithm", col, "organamnist 100% α0.1 (paper split)"])
+    assert abs(val.loc[val.algorithm == "FedLabel", col].item() - 0.69 / 0.71) < 1e-3
+    assert gui.thesis_caption("val", "full").endswith("(ADD Eq. 7)")
+
+
+def test_paper_overrides_toggle():
+    pytest.importorskip("gradio")
+    from ssfl import gui
+    on = gui.paper_overrides("output_dir=/x data.val_ratio=0.1", True)
+    assert on.split() == ["output_dir=/x", "data.holdout=resplit", "data.val_ratio=0.05", "data.test_ratio=0.15"]
+    assert gui.paper_overrides(on, False) == "output_dir=/x"
+    assert gui._is_paper({"data.holdout": "resplit", "data.val_ratio": 0.05})
+    assert not gui._is_paper({"data.holdout": "official", "data.val_ratio": 0.05})

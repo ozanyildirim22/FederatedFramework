@@ -1,0 +1,46 @@
+# PathMNIST in the FedLabel paper's setting. PathMNIST is not in the paper (the ADD adds it), so it
+# copies the paper's OrganAMNIST cross-silo setting: ResNet-18, 10 clients, 30 % per round,
+# Dirichlet alpha 0.1, 5 % / 20 % labels, beta 0.5, lambda_0 = 1, eq. 8-9 averaging, r_k weights,
+# 80 / 5 / 15 re-split with a validation set, batch 20, lr 0.01, BatchNorm, tau = tau' = 30,
+# 1,000 rounds. Standard augmentation (flip + crop, RandAugment N=1 M=10), as for the other datasets.
+name: paper_pathmnist
+seed: 42
+device: auto
+data:
+  dataset: pathmnist
+  root: ./data
+  image_size: 28
+  partitioner: dirichlet
+  alpha: 0.1
+  labeled_ratio: 0.05
+  batch_size: 20
+  unlabeled_batch_ratio: 1
+  aug_policy: standard
+  holdout: resplit
+  val_ratio: 0.05
+  test_ratio: 0.15
+model:
+  name: resnet18
+  norm: bn
+strategy:
+  name: fedlabel
+  local_epochs: 1
+  local_steps: 30
+  lr: 0.01
+  cudnn_benchmark: true
+  params:
+    beta: 0.5
+    lambda0: 1.0
+    lambda_u: 1.0
+    sup_steps: 30
+    unsup_steps: 30
+    confidence: variance
+    selection: adaptive
+    unsup_reduction: batch
+    weight_by_used: true
+server:
+  aggregator: fedavg
+  rounds: 1000
+  num_clients: 10
+  client_fraction: 0.3
+  eval_every: 5

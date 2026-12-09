@@ -1,0 +1,48 @@
+# FedLabel paper setting (Cho et al., ICCV 2023), CIFAR-10, cross-device.
+# From the paper: ResNet-34, 100 clients, 10 % per round, Dirichlet alpha 0.1, 20 % / 50 % labels,
+# uniform random labeled split, beta 0.5 (appendix: 0.3-0.5 best), lambda_0 = 1, unlabeled loss
+# averaged over the whole batch (eq. 8-9), server weights r_k = samples used, and the paper's
+# evaluation: all data pooled and re-split 80 % train / 5 % validation / 15 % test, result = test
+# accuracy at the best validation round, 3 seeds (configs/grids/paper.yaml).
+# Not given in the paper (test1 implementation's values): batch 20, lr 0.01, BatchNorm, tau = tau' = 15
+# SGD steps; the baselines (FedAvg ...) take the same 15 local steps ("same number of local updates").
+# Rounds: the paper's CIFAR-10 curves end at 800.
+name: paper_cifar10
+seed: 42
+device: auto
+data:
+  dataset: cifar10
+  root: ./data
+  partitioner: dirichlet
+  alpha: 0.1
+  labeled_ratio: 0.2
+  batch_size: 20
+  unlabeled_batch_ratio: 1
+  holdout: resplit            # paper appendix A: 80 / 5 / 15
+  val_ratio: 0.05
+  test_ratio: 0.15
+model:
+  name: resnet34
+  norm: bn
+strategy:
+  name: fedlabel
+  local_epochs: 1
+  local_steps: 15             # baselines: same local updates as FedLabel's tau
+  lr: 0.01
+  cudnn_benchmark: true
+  params:
+    beta: 0.5
+    lambda0: 1.0
+    lambda_u: 1.0
+    sup_steps: 15             # tau
+    unsup_steps: 15           # tau'
+    confidence: variance
+    selection: adaptive
+    unsup_reduction: batch    # paper eq. 8-9
+    weight_by_used: true      # paper: r_k = labeled + kept unlabeled samples
+server:
+  aggregator: fedavg
+  rounds: 800
+  num_clients: 100
+  client_fraction: 0.1
+  eval_every: 5

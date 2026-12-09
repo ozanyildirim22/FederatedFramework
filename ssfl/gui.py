@@ -267,8 +267,9 @@ def build_configs(vals: Sequence[Any], algos: Sequence[str], params_state: Dict[
         cfg = values_to_cfg(*vals, algorithm=algo, params=(params_state or {}).get(algo, {}))
         base = (cfg.name or "").strip()
         if not base:
+            from .grid import protocol_suffix
             cfg.name = (f"{cfg.data.dataset}_{algo}_l{_ratio_tag(cfg.data.labeled_ratio)}"
-                        f"_a{_ratio_tag(cfg.data.alpha)}")
+                        f"_a{_ratio_tag(cfg.data.alpha)}{protocol_suffix(cfg.data.holdout)}")
         elif len(algos) > 1:
             cfg.name = f"{base}_{algo}"
         out.append(cfg)
@@ -1288,7 +1289,7 @@ def _run_meta(run_dir: Path) -> Dict[str, Any]:
     base = re.sub(RUN_STAMP, "", run_dir.name)
     seed = cfg.get("seed", 0)
     group = re.sub(rf"_s{seed}$", "", base) if seed is not None else base   # grid seed repeats
-    m = re.search(r"_l[0-9p]+(?:_a[0-9p]+)?(?:_(.+))?$", group)   # tag after labels / alpha
+    m = re.search(r"_l[0-9p]+(?:_a[0-9p]+)?(?:_(.+))?$", re.sub(r"_ps$", "", group))   # tag after labels / alpha
     algo = cfg.get("strategy", {}).get("name", "?")
     data, server, strat = cfg.get("data", {}), cfg.get("server", {}), cfg.get("strategy", {})
     return {"run": run_dir.name, "base": base, "group": group, "seed": seed, "dataset": data.get("dataset", "?"),
@@ -1297,6 +1298,7 @@ def _run_meta(run_dir: Path) -> Dict[str, Any]:
             "algorithm": algo, "variant": _variant(algo, strat, m.group(1) if m else None),
             "aggregator": server.get("aggregator"), "model": cfg.get("model", {}).get("name"),
             "planned_rounds": server.get("rounds"),
+            "protocol": "paper" if data.get("holdout") == "resplit" else "add",
             "fast": data.get("augment_device") == "gpu" or strat.get("precision") in ("bf16", "fp16"),
             "started": (summ.get("started_at") or "")[:16] or _started_from_name(run_dir.name),
             "summary": summ, "config": cfg}
@@ -1357,6 +1359,10 @@ def load_run(run_dir: Path) -> Optional[Dict[str, Any]]:
     acc = df["test_acc"].dropna() if "test_acc" in df else pd.Series(dtype=float)
     meta["best_acc"] = float(acc.max()) if len(acc) else None
     meta["final_acc"] = float(acc.iloc[-1]) if len(acc) else None
+    meta["last50_acc"] = None                    # mean test accuracy over the last 50 rounds
+    if len(acc):
+        rounds = df.loc[acc.index, "round"]
+        meta["last50_acc"] = float(acc[rounds > rounds.max() - 50].mean())
     f1 = df["test_f1"].dropna() if "test_f1" in df else pd.Series(dtype=float)
     meta["best_f1"] = float(f1.max()) if len(f1) else None
     # model selection on the validation set: test accuracy at the best validation round
@@ -1590,20 +1596,44 @@ def detail_frames(run_dir: Path) -> Tuple[pd.DataFrame, pd.DataFrame]:
     return acc, loss
 
 
-THESIS_VALUES = {"acc": "Best test accuracy (%)", "f1": "Best macro F1 (%)",
+#: Thesis-table values (the Value radio); "ratio" is the older name of acc ÷ FedAvg (same labels)
+THESIS_VALUES = {"last50": "Test accuracy, mean of the last 50 rounds (%)",
                  "val": "Test accuracy at the best validation round (%)",
+                 "final": "Final-round test accuracy (%)",
+                 "acc": "Best test accuracy (%)", "f1": "Best macro F1 (%)",
                  "ratio": "Relative accuracy ratio (method / FedAvg, same setting)"}
-THESIS_COLUMN = {"acc": "best_acc", "f1": "best_f1", "val": "test_at_val", "ratio": "best_acc"}
+THESIS_COLUMN = {"last50": "last50_acc", "val": "test_at_val", "final": "final_acc", "acc": "best_acc",
+                 "f1": "best_f1", "ratio": "best_acc"}
+#: Shown in the Value radio, with the protocol each one belongs to
+THESIS_VALUE_CHOICES = [("Mean of the last 50 rounds (ADD)", "last50"),
+                        ("At the best validation round (FedLabel paper)", "val"),
+                        ("Final round", "final"), ("Best round (optimistic)", "acc"), ("Best macro F1", "f1")]
+#: The "Show as" radio: the value itself, or divided by FedAvg in the same dataset / alpha / protocol
+THESIS_RATIOS = {"none": "Value (%)",
+                 "low": "÷ FedAvg with the same labels",
+                 "full": "÷ FedAvg with 100 % labels (ADD Eq. 7)"}
 
 
-def thesis_table(runs: List[Dict[str, Any]], value: str = "acc") -> pd.DataFrame:
-    """Rows = algorithm (variant), columns = dataset · labels · α.
+def thesis_caption(value: str, ratio: str = "none") -> str:
+    base = THESIS_VALUES.get(value, value)
+    if ratio in ("low", "full") and value != "ratio":
+        return f"{base.replace(' (%)', '')} {THESIS_RATIOS[ratio]}"
+    return base
 
-    ``value``: ``acc`` best test accuracy (%), ``f1`` best macro F1 (%), ``val`` test accuracy
-    at the round with the best validation accuracy (runs with ``data.val_ratio > 0``), ``ratio``
-    best accuracy divided by FedAvg's best accuracy in the same column (the ADD's Eq. 7; FedAvg
-    trained on the same labeled data, i.e. the low baseline). Only finished runs count; for
-    repeated runs of the same name the most recent one is used.
+
+def thesis_table(runs: List[Dict[str, Any]], value: str = "acc", ratio: str = "none") -> pd.DataFrame:
+    """Rows = algorithm (variant), columns = dataset · labels · α (· "paper split" for runs with the
+    FedLabel paper's 80/5/15 evaluation protocol).
+
+    ``value``: ``last50`` mean test accuracy over the last 50 rounds (%), ``val`` test accuracy at
+    the round with the best validation accuracy (runs with ``data.val_ratio > 0``: the FedLabel
+    paper's model selection), ``final`` final-round test accuracy, ``acc`` best test accuracy
+    (optimistic: chosen on the test set), ``f1`` best macro F1 (%).
+    ``ratio``: ``none`` the value; ``low`` the value divided by FedAvg's in the same column (FedAvg
+    on the same labeled data, the low baseline); ``full`` divided by FedAvg with 100 % labels in the
+    same dataset, alpha and protocol (the ADD's Eq. 7: fully supervised FedAvg as the baseline).
+    ``value="ratio"`` is the older spelling of ``value="acc", ratio="low"``. Only finished runs
+    count; for repeated runs of the same name the most recent one is used.
 
     Runs that differ only in the seed (grid ``seeds``) are averaged, as in the FedLabel paper:
     the table holds the mean; ``table.attrs["std"]`` / ``table.attrs["n"]`` hold the standard
@@ -1616,18 +1646,25 @@ def thesis_table(runs: List[Dict[str, Any]], value: str = "acc") -> pd.DataFrame
         latest[r["base"]] = r
     df = pd.DataFrame(latest.values())
 
-    def setting(r):
+    if value == "ratio":
+        value, ratio = "acc", "low"
+
+    def setting(r, labels=None):
         out = r["dataset"]
-        if r["labels"] is not None and r["labels"] == r["labels"]:
-            out += f" {100 * r['labels']:g}%"
+        labels = r["labels"] if labels is None else labels
+        if labels is not None and labels == labels:
+            out += f" {100 * labels:g}%"
         if r.get("alpha") is not None and r["alpha"] == r["alpha"]:
             out += f" α{r['alpha']:g}"
+        if r.get("protocol") == "paper":
+            out += " (paper split)"
         return out
 
     col = THESIS_COLUMN.get(value, "best_acc")
     if col not in df or df[col].isna().all():
         return pd.DataFrame()
     df["setting"] = df.apply(setting, axis=1)
+    full_of = {row["setting"]: setting(row, 1.0) for _, row in df.iterrows()}   # its 100 %-labels column
     df["seed"] = df["seed"].fillna(0) if "seed" in df else 0
     # one value per seed (same-seed duplicates, e.g. a GUI and a grid run: the best), then over seeds
     per_seed = df.dropna(subset=[col]).groupby(["variant", "setting", "seed"])[col].max()
@@ -1635,15 +1672,17 @@ def thesis_table(runs: List[Dict[str, Any]], value: str = "acc") -> pd.DataFrame
     piv = cells.mean().unstack("setting")
     std = cells.std(ddof=0).unstack("setting").reindex_like(piv)
     n = cells.count().unstack("setting").reindex_like(piv)
-    if value == "ratio":
-        base = piv.loc["FedAvg"] if "FedAvg" in piv.index else None
-        piv = piv / base if base is not None else piv * float("nan")
+    if ratio in ("low", "full"):
+        fedavg = piv.loc["FedAvg"] if "FedAvg" in piv.index else pd.Series(dtype=float)
+        base = pd.Series({c: fedavg.get(c if ratio == "low" else full_of.get(c, ""), float("nan"))
+                          for c in piv.columns}, dtype=float)
+        piv = piv / base
         std = std * float("nan")
     else:
         piv, std = piv * 100, std * 100
     order = [algo_label(a) for a in ALGO_ORDER]
     idx = sorted(piv.index, key=lambda v: (order.index(v.split(" (")[0]) if v.split(" (")[0] in order else 99, v))
-    digits = 3 if value == "ratio" else 2
+    digits = 3 if ratio in ("low", "full") else 2
 
     def tidy(t):
         t = t.reindex(idx).round(digits).reset_index().rename(columns={"variant": "algorithm"})
@@ -2010,6 +2049,25 @@ def _is_fast(values: Dict[str, Any]) -> bool:
     return all(values.get(k) == val for k, val in FAST_MODE.items())
 
 
+#: The FedLabel paper's evaluation protocol (appendix A): all splits pooled and re-divided
+#: 80 % train / 5 % validation / 15 % test; results = test accuracy at the best validation round.
+PAPER_PROTOCOL = {"data.holdout": "resplit", "data.val_ratio": 0.05, "data.test_ratio": 0.15}
+ADD_PROTOCOL = {"data.holdout": "official", "data.val_ratio": 0.0, "data.test_ratio": 0.15}
+
+
+def _is_paper(values: Dict[str, Any]) -> bool:
+    return values.get("data.holdout") == "resplit" and float(values.get("data.val_ratio") or 0) > 0
+
+
+def paper_overrides(extra: str, on: bool) -> str:
+    """The grid tab's override text with the paper protocol's three keys added (on) or removed."""
+    keys = tuple(PAPER_PROTOCOL)
+    kept = [w for w in (extra or "").split() if not w.startswith(tuple(k + "=" for k in keys))]
+    if on:
+        kept += [f"{k}={v}" for k, v in PAPER_PROTOCOL.items()]
+    return " ".join(kept)
+
+
 def gpu_usage() -> str:
     """"GPU 63% · 5.1/96 GB" for the status bar (utilisation needs nvidia-ml-py; omitted without it)."""
     try:
@@ -2086,6 +2144,12 @@ def build_app():
                                      "RTX PRO class), where CPU augmentation is the bottleneck. On small GPUs "
                                      "(T4, laptops) it gains little. Same augmentations, but not bit-identical "
                                      "to the CPU pipeline: keep it off to reproduce earlier runs.")
+                            paper_eval = gr.Checkbox(
+                                _is_paper(v), label="FedLabel paper evaluation",
+                                info="All data pooled and re-split 80 % train / 5 % validation / 15 % test, as in "
+                                     "the paper's appendix; report the test accuracy at the best validation round "
+                                     "(Results > Thesis table). Off = the datasets' official test sets (ADD). "
+                                     "Run names get _ps, so both protocols can share a runs folder.")
                         with gr.Accordion("Algorithm parameters", open=False):
                             gr.Markdown("Defaults come from the papers. Each run's `config.yaml` records "
                                         "every value it used, defaults included.", elem_classes="muted")
@@ -2318,6 +2382,9 @@ def build_app():
                     grid_extra = gr.Textbox(env_extra, label="Extra overrides", scale=3,
                                             placeholder="e.g. server.rounds=50 output_dir=/content/drive/MyDrive/ssfl/runs")
                     grid_skip = gr.Checkbox(True, label="Skip finished", scale=1)
+                    grid_paper = gr.Checkbox(False, label="FedLabel paper evaluation", scale=1,
+                                             info="adds data.holdout=resplit data.val_ratio=0.05 "
+                                                  "data.test_ratio=0.15 (80/5/15 + validation); runs get _ps")
                     grid_parallel = gr.Number(1, precision=0, minimum=1, maximum=16, label="Parallel runs",
                                               info="runs at the same time, each in its own process; 2-4 on an A100 / H100 (the GPU waits on Python with small batches), 1 on small GPUs", scale=1)
                 with gr.Row():
@@ -2389,12 +2456,20 @@ def build_app():
                         gr.Markdown("One row per algorithm, one column per dataset · labels · α, from finished "
                                     "runs (latest run of each name). Runs repeated with other seeds "
                                     "(grid `seeds`) are averaged: **mean ± std**, as in the FedLabel paper. "
-                                    "The ratio divides by FedAvg's best accuracy in the same column (ADD "
-                                    "Eq. 7). *Test acc. at best validation* needs runs with a validation "
-                                    "set (`data.val_ratio`). Bold in LaTeX = best in column; the table "
-                                    "uses the `booktabs` package.")
-                        thesis_value = gr.Radio([(lab, k) for k, lab in THESIS_VALUES.items()], value="acc",
-                                                label="Value")
+                                    "Runs with the paper evaluation (80/5/15 split, `_ps` runs) get their own "
+                                    "columns, marked *(paper split)*. To compare with the paper: those columns "
+                                    "with *At the best validation round*. For the ADD: the other columns with "
+                                    "*Mean of the last 50 rounds* and *÷ FedAvg with 100 % labels* (Eq. 7). "
+                                    "Bold in LaTeX = best in column; the table uses the `booktabs` package.")
+                        with gr.Row():
+                            thesis_value = gr.Radio(THESIS_VALUE_CHOICES, value="last50", label="Value",
+                                                    info="ADD: mean of the last 50 rounds · FedLabel paper: "
+                                                         "at the best validation round (runs with the paper "
+                                                         "evaluation) · best round picks on the test set")
+                            thesis_ratio = gr.Radio([(lab, k) for k, lab in THESIS_RATIOS.items()], value="none",
+                                                    label="Show as",
+                                                    info="ratios use the same value for FedAvg; Eq. 7 needs the "
+                                                         "FedAvg 100 % run of the same dataset, α and protocol")
                         thesis = gr.Dataframe(pd.DataFrame(), wrap=True)
                         with gr.Row():
                             dl_csv = gr.HTML(download_link("Leaderboard CSV"), elem_classes="dl-cell")
@@ -2468,13 +2543,13 @@ def build_app():
             vals[0] = ""                                  # auto run name
             state = {cfg.strategy.name: dict(cfg.strategy.params)}
             return (*vals, [cfg.strategy.name], state, render_algo_cards([cfg.strategy.name]),
-                    _is_fast(dict(zip(FIELDS, vals))), *param_values(state))
+                    _is_fast(dict(zip(FIELDS, vals))), _is_paper(dict(zip(FIELDS, vals))), *param_values(state))
 
         def on_preset(p):
             return form_from_cfg(apply_env(load_preset(p)))
 
         # `.input` fires only on user edits, so loading a preset keeps its tuned params.
-        preset.input(on_preset, preset, components + [algos, params_state, algo_info, fast] + param_comps,
+        preset.input(on_preset, preset, components + [algos, params_state, algo_info, fast, paper_eval] + param_comps,
                      concurrency_limit=1, concurrency_id="param-state").then(
             show_yaml, cfg_inputs, yaml_view)
 
@@ -2485,6 +2560,13 @@ def build_app():
             comp.input(lambda a, p, b: _is_fast({"data.augment_device": a, "strategy.precision": p,
                                                  "strategy.cudnn_benchmark": b}),
                        [augment_device, precision, cudnn_benchmark], fast)
+
+        # paper evaluation <-> the three holdout fields
+        paper_eval.input(lambda on: tuple((PAPER_PROTOCOL if on else ADD_PROTOCOL).values()), paper_eval,
+                         [holdout, val_ratio, test_ratio]).then(show_yaml, cfg_inputs, yaml_view)
+        for comp in (holdout, val_ratio):
+            comp.input(lambda h, vr: _is_paper({"data.holdout": h, "data.val_ratio": vr}),
+                       [holdout, val_ratio], paper_eval)
 
         def on_algos(sel):
             sel = sel or []
@@ -2870,6 +2952,9 @@ def build_app():
                    f'{rounds:,} rounds in total</span></div></div>')
             return msg, grid_frame(rows)
 
+        grid_paper.input(paper_overrides, [grid_extra, grid_paper], grid_extra)
+        grid_extra.input(lambda e: _is_paper({k: v for k, _, v in (w.partition("=") for w in (e or "").split())}),
+                         grid_extra, grid_paper)
         grid_preview_btn.click(on_grid_preview, [grid_file, grid_only, grid_extra, grid_skip],
                                [grid_status, grid_table])
 
@@ -2899,16 +2984,17 @@ def build_app():
             yield from stream(grid_view, "grid")
 
         # ------------------------------------------------------------ results
-        def on_results(d, ds_filter, algo_filter, metric_key, value_key="acc", smooth=0, only=False,
-                       cx0=0, cx1=0, cy0=0, cy1=0, keep_selection=None):
+        def on_results(d, ds_filter, algo_filter, metric_key, value_key="last50", ratio_key="none", smooth=0,
+                       only=False, cx0=0, cx1=0, cy0=0, cy1=0, keep_selection=None):
             runs = scan_runs(d)
             datasets = sorted({r["dataset"] for r in runs})
             algos_found = sorted({r["variant"] for r in runs})
             sel = [r for r in runs if (not ds_filter or r["dataset"] in ds_filter)
                    and (not algo_filter or r["variant"] in algo_filter)]
             board_df = leaderboard(sel)
-            thesis_df = thesis_table(sel, value_key)
-            latex = to_latex(thesis_df, THESIS_VALUES[value_key], digits=3 if value_key == "ratio" else 2)
+            thesis_df = thesis_table(sel, value_key, ratio_key)
+            ratio_shown = value_key == "ratio" or ratio_key in ("low", "full")
+            latex = to_latex(thesis_df, thesis_caption(value_key, ratio_key), digits=3 if ratio_shown else 2)
             csv_link = download_link("Leaderboard CSV", filename="leaderboard.csv",
                                      data=board_df.to_csv(index=False).encode("utf-8"))
             tex_link = download_link("Thesis table LaTeX", filename="thesis_table.tex", data=latex.encode("utf-8"))
@@ -2931,7 +3017,7 @@ def build_app():
                     board_order(sel), gr.update(choices=run_choices(sel)),
                     gr.update(choices=clear_choices(d)))
 
-        res_inputs = [runs_dir, f_dataset, f_algo, metric, thesis_value, curve_smooth, curve_only,
+        res_inputs = [runs_dir, f_dataset, f_algo, metric, thesis_value, thesis_ratio, curve_smooth, curve_only,
                       cx_from, cx_to, cy_from, cy_to]
         res_outputs = [f_dataset, f_algo, run_select, board, thesis, dl_csv, dl_tex, latex_view, res_kpis,
                        curve_plot, board_runs, detail_pick, clear_pick]
@@ -3022,12 +3108,13 @@ def build_app():
             return (*form_from_cfg(cfg), gr.Tabs(selected="experiment"))
 
         load_btn.click(on_load_run, [detail_pick, runs_dir],
-                       components + [algos, params_state, algo_info, fast] + param_comps + [main_tabs]).then(
+                       components + [algos, params_state, algo_info, fast, paper_eval] + param_comps + [main_tabs]).then(
             show_yaml, cfg_inputs, yaml_view)
         refresh_btn.click(on_results, res_inputs, res_outputs)
         f_dataset.input(on_results, res_inputs, res_outputs)
         f_algo.input(on_results, res_inputs, res_outputs)
         thesis_value.input(on_results, res_inputs, res_outputs)
+        thesis_ratio.input(on_results, res_inputs, res_outputs)
         def on_curves(d, names, m, smooth=0, only=False, x0=0, x1=0, y0=0, y1=0):
             df, upd = curve_update(d, names, m, smooth, only, x0, x1, y0, y1)
             yield upd
