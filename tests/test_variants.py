@@ -406,6 +406,36 @@ def test_fedlabel_selection_threshold_and_kl_weight():
     assert abs(float(logs["lambda_k"]) - float(lam)) < 1e-5
 
 
+def test_fedlabel_unsup_loss_divides_by_batch_size():
+    """Paper eq. (8)-(9): discarded samples add zero but count in the batch size b."""
+    import torch.nn as nn
+    from ssfl.config import StrategyConfig
+
+    class Fixed(nn.Module):
+        def __init__(self, out):
+            super().__init__()
+            self.out = out
+
+        def forward(self, x):
+            return self.out[: len(x)]
+    G = torch.tensor([[5., 0, 0], [0, 5., 0], [1., 0.9, 0], [0, 0, 6.]])
+    L = torch.tensor([[4., 0, 0], [0, 9., 0], [0, 0, 1.], [8., 0, 0]])
+    torch.manual_seed(0)
+    student = nn.Linear(1, 3)
+    x = torch.randn(4, 1)
+    logs = {}
+    for red in ("batch", "kept"):
+        s = STRATEGIES.build("fedlabel", StrategyConfig(), 3, beta=0.6, lambda0=2.0, unsup_reduction=red)
+        s.global_model, s.local_model = Fixed(G), Fixed(L)
+        _, logs[red] = s._unsup_loss(student, None, (x, x, torch.tensor([0, 1, 2, 2])))
+    # 3 of 4 samples kept (CE), 2 of 4 also agree with the other model (KL)
+    assert torch.allclose(logs["batch"]["loss_unsup"], logs["kept"]["loss_unsup"] * 3 / 4)
+    assert torch.allclose(logs["batch"]["loss_kl"], logs["kept"]["loss_kl"] * 2 / 4)
+    assert STRATEGIES.build("fedlabel", StrategyConfig(), 3).unsup_reduction == "batch"
+    with pytest.raises(ValueError):
+        STRATEGIES.build("fedlabel", StrategyConfig(), 3, unsup_reduction="mean")
+
+
 def test_fedlabel_accepts_old_parameter_names():
     from ssfl.config import StrategyConfig
     s = STRATEGIES.build("fedlabel", StrategyConfig(), 10, tau=0.7, lambda_kl=0.3, local_warmup_steps=5)
