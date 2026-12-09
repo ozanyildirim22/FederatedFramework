@@ -228,6 +228,35 @@ def test_gui_status_chips_have_run_cards():
                  "2.0 s/round", "Fast GPU"):
         assert text in card, text
     assert "Accuracy" not in gui._run_card(plan[1])          # nothing evaluated yet
+    assert 'class="fedring"' in page and page.count('class="on"') == 10   # 10 % of 100 clients
+
+
+def test_gui_ring_replays_the_server_sampler():
+    """The federation ring shows the clients the server really trains each round."""
+    pytest.importorskip("gradio")
+    from ssfl import gui
+    from ssfl.server.server import Server
+
+    server = Server(torch.nn.Linear(2, 2), None, list(range(30)), 0.2, torch.device("cpu"), seed=7)
+    real = [server.select_clients() for _ in range(25)]       # client ids, sorted, 6 per round
+    assert [d.tolist() for d in gui.sampled_clients(7, 30, 0.2, 25)] == real
+    assert len(gui.sampled_clients(7, 30, 0.2, 10)) == 10 and gui.sampled_clients(None, 30, 0.2, 5) == []
+
+
+def test_gui_split_figure_and_timeline():
+    pytest.importorskip("gradio")
+    from ssfl import gui
+    from ssfl.config import DataConfig
+    from ssfl.data import DataManager
+
+    dm = DataManager(DataConfig(dataset="synthetic", num_workers=0, alpha=0.3), 6, seed=0)
+    fig = gui.partition_specimen(dm, "synthetic", 0.3)
+    assert "Fig. 1" in fig and "Dirichlet α 0.3" in fig and "6 clients" in fig
+    bands = sum(int((np.bincount(dm.train.labels[p], minlength=dm.num_classes) > 0).sum())
+                for p in dm.partitions)
+    assert fig.count("<rect") == bands                         # one band per class present per client
+    line = gui.render_timeline()
+    assert "Fig. 2" in line and "FedLabel" in line and "ICCV 2023" in line and "AISTATS 2017" in line
 
 
 # ------------------------------------------------------------ new algorithms

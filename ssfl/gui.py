@@ -866,7 +866,8 @@ def render_status(snap) -> str:
                      f'{sum(x["status"] == "done" for x in plan)}/{len(active)} done</span>')
         else:
             head += f'<span class="muted">{html.escape(r["name"])} · run {pos}/{len(active)}</span>'
-    if 0 <= cur < len(plan) and state in ("running", "stopping", "pausing", "paused"):
+    ring = _ring_svg(plan[cur], state) if 0 <= cur < len(plan) else ""
+    if not ring and 0 <= cur < len(plan) and state in ("running", "stopping", "pausing", "paused"):
         rr = plan[cur]
         head += (f'<span class="rd">r <b>{len(rr["history"])}</b> / {rr["cfg"].server.rounds}</span>')
     eta = _eta(snap)
@@ -898,9 +899,78 @@ def render_status(snap) -> str:
             + (f'<span class="rd">r {len(r["history"])}/{r["cfg"].server.rounds}</span>'
                if r["status"] == "running" else "") + _run_card(r) + "</span>"
             for r in active) + "</div>"
-    return (f'<div class="status status-{state}"><div class="status-head">{head}</div>'
+    body = (f'<div class="status-head">{head}</div>'
             f'<div class="bar"><div style="width:{pct:.1f}%"></div></div>'
-            f'<div class="status-foot">{" · ".join(f for f in foot if f)}</div>{chips}</div>')
+            f'<div class="status-foot">{" · ".join(f for f in foot if f)}</div>{chips}')
+    if ring:
+        return (f'<div class="status status-{state} has-ring">{ring}'
+                f'<div class="status-body">{body}</div></div>')
+    return f'<div class="status status-{state}">{body}</div>'
+
+
+# ------------------------------------------------------- federation ring
+#: Replayed client samples per (seed, N, C): the generator and the rounds drawn so far.
+_SAMPLES: Dict[Tuple[int, int, float], Tuple[Any, List[np.ndarray]]] = {}
+_SAMPLES_LOCK = threading.Lock()
+#: Larger federations are not drawn (the dots would overlap on the ring).
+RING_MAX_CLIENTS = 160
+
+
+def sampled_clients(seed: Optional[int], num_clients: int, fraction: float, rounds: int) -> List[np.ndarray]:
+    """The clients the server trains in rounds 1..``rounds``, replayed from its sampler:
+    :meth:`Server.select_clients` is the only user of ``default_rng(cfg.seed)``, one
+    ``choice`` per round, so the same draws give the same clients (resumed runs included,
+    since the checkpoint restores that generator's state). ``seed`` None: not replayable."""
+    if seed is None or rounds <= 0:
+        return []
+    m = max(1, int(round(fraction * num_clients)))
+    key = (int(seed), int(num_clients), float(fraction))
+    with _SAMPLES_LOCK:
+        gen, seq = _SAMPLES.setdefault(key, (np.random.default_rng(seed), []))
+        while len(seq) < rounds:
+            seq.append(np.sort(gen.choice(num_clients, size=m, replace=False)))
+        return seq[:rounds]
+
+
+def _ring_svg(run: Dict[str, Any], state: str) -> str:
+    """The federation as a ring: the server in the middle with the round counter, the N
+    clients around it. The clients training in the shown round are filled in the accent and
+    joined to the server; the others are shaded by how often they have trained so far."""
+    cfg = run["cfg"]
+    n, frac, total = int(cfg.server.num_clients), float(cfg.server.client_fraction), int(cfg.server.rounds)
+    if not 1 < n <= RING_MAX_CLIENTS:
+        return ""
+    done = len(run["history"])
+    live = run["status"] == "running" and state in ("running", "stopping", "pausing") and done < total
+    shown = done + 1 if live else done          # the round in progress is already sampled
+    draws = sampled_clients(cfg.seed, n, frac, shown)
+    picked = set(draws[-1].tolist()) if draws else set()
+    count = np.zeros(n)
+    for d in draws:
+        count[d] += 1
+    top = count.max() or 1
+    size, c, rad = 184, 92.0, 76.0
+    dot = max(2.0, min(6.0, 160.0 / n))
+    pts = [(c + rad * math.cos(-math.pi / 2 + 2 * math.pi * i / n),
+            c + rad * math.sin(-math.pi / 2 + 2 * math.pi * i / n)) for i in range(n)]
+    spokes = "".join(f'<line x1="{c}" y1="{c}" x2="{x:.1f}" y2="{y:.1f}"/>'
+                     for i, (x, y) in enumerate(pts) if i in picked)
+    nodes = []
+    for i, (x, y) in enumerate(pts):
+        if i in picked:
+            nodes.append(f'<circle class="on" cx="{x:.1f}" cy="{y:.1f}" r="{dot + 1:.1f}"><title>client {i}: '
+                         f'training in round {shown}</title></circle>')
+        else:
+            op = 0.14 + 0.5 * count[i] / top
+            nodes.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{dot:.1f}" fill-opacity="{op:.2f}">'
+                         f'<title>client {i}: trained in {int(count[i])} of {shown} rounds</title></circle>')
+    label = f"round {shown} of {total}: {len(picked)} of {n} clients training" if picked else f"{n} clients"
+    return (f'<svg class="fedring" viewBox="0 0 {size} {size}" role="img" aria-label="{label}">'
+            f'<circle class="orbit" cx="{c}" cy="{c}" r="{rad}"/>'
+            f'<g class="spokes">{spokes}</g><g class="nodes">{"".join(nodes)}</g>'
+            f'<circle class="hub" cx="{c}" cy="{c}" r="30"/>'
+            f'<text class="hub-r" x="{c}" y="{c + 2}">{shown}</text>'
+            f'<text class="hub-of" x="{c}" y="{c + 16}">of {total}</text></svg>')
 
 
 def _kpi(label: str, value: str, sub: str = "", accent: str = "") -> str:
@@ -1218,6 +1288,70 @@ def render_hero() -> str:
             f'<div class="chips">{"".join(chips)}</div></div>')
 
 
+def render_timeline() -> str:
+    """The algorithms by year of publication, on two lanes: federated learning above,
+    semi-supervised learning below. FedLabel, the method the thesis studies, in the accent."""
+    lanes = {"fed": [], "ssl": []}
+    for name in [n for n in ALGO_ORDER if n in STRATEGIES]:
+        title, venue, _, kind = ALGO_INFO[name]
+        m = re.search(r"((?:19|20)\d\d)$", venue)
+        if not m:
+            continue
+        lane = "ssl" if venue.startswith("SSL") else "fed"
+        lanes[lane].append((int(m.group(1)), title, venue.split("·")[-1].strip(), kind))
+    years = [y for v in lanes.values() for y, *_ in v]
+    if not years:
+        return ""
+    y0, y1 = min(years) - 0.5, max(years) + 0.5
+    W, left, right = 960.0, 120.0, 24.0
+    xs = lambda y: left + (W - left - right) * (y - y0) / (y1 - y0)     # noqa: E731
+    lane_y = {"fed": 116.0, "ssl": 188.0}
+    axis_y = 152.0
+    out = [f'<line class="axis" x1="{left}" y1="{axis_y}" x2="{W - right}" y2="{axis_y}"/>']
+    for yr in range(int(y0 + 0.5), int(y1 - 0.5) + 1):
+        out.append(f'<line class="tick" x1="{xs(yr):.1f}" y1="{axis_y - 3}" x2="{xs(yr):.1f}" y2="{axis_y + 3}"/>'
+                   f'<text class="yr" x="{xs(yr):.1f}" y="{axis_y + 4}">{yr}</text>')
+    labels = {"fed": "Federated", "ssl": "Semi-supervised"}
+    for lane, items in lanes.items():
+        if not items:
+            continue
+        ly = lane_y[lane]
+        out.append(f'<text class="lane" x="0" y="{ly + 4}">{labels[lane]}</text>'
+                   f'<line class="lane-l" x1="{xs(min(i[0] for i in items)):.1f}" y1="{ly}" '
+                   f'x2="{xs(max(i[0] for i in items)):.1f}" y2="{ly}"/>')
+        by_year: Dict[int, list] = {}
+        for it in items:
+            by_year.setdefault(it[0], []).append(it)
+        ends: List[float] = []                  # right end of the last label on each row
+        up = lane == "fed"
+        for yr in sorted(by_year):
+            group = by_year[yr]
+            for k, (_, title, venue, kind) in enumerate(group):
+                x = xs(yr) + (k - (len(group) - 1) / 2) * 14
+                width = max(8.5 * len(title), 6.2 * len(venue)) + 12
+                flip = x + 6 + width > W - right            # near the right edge: label to the left
+                x0, x1 = (x - 6 - width, x) if flip else (x, x + 6 + width)
+                row = next((r for r, e in enumerate(ends) if x0 > e + 8), len(ends))
+                if row == len(ends):
+                    ends.append(x1)
+                else:
+                    ends[row] = x1
+                ty = ly - 18 - 36 * row if up else ly + 28 + 36 * row
+                tx, anchor = (x - 6, "end") if flip else (x + 6, "start")
+                feat = kind == "featured"
+                out.append(f'<line class="lead" x1="{x:.1f}" y1="{ly + (-6 if up else 6)}" x2="{x:.1f}" '
+                           f'y2="{ty + (6 if up else -16)}"/>'
+                           f'<circle class="pt{" feat" if feat else ""}" cx="{x:.1f}" cy="{ly}" r="{6 if feat else 4}"/>'
+                           f'<text class="nm{" feat" if feat else ""}" x="{tx:.1f}" y="{ty - (12 if up else 0)}" '
+                           f'text-anchor="{anchor}">{html.escape(title)}</text>'
+                           f'<text class="vn" x="{tx:.1f}" y="{ty + (2 if up else 14)}" text-anchor="{anchor}">'
+                           f'{html.escape(venue)}</text>')
+    return (f'<figure class="timeline"><svg viewBox="0 0 {W:.0f} 300" role="img" '
+            f'aria-label="The algorithms by year of publication">{"".join(out)}</svg>'
+            '<figcaption><b>Fig. 2</b> The algorithms in the studio by year of publication: federated '
+            'methods above, semi-supervised methods below</figcaption></figure>')
+
+
 def render_guide() -> str:
     cards = []
     for name in [n for n in ALGO_ORDER if n in STRATEGIES]:
@@ -1225,6 +1359,7 @@ def render_guide() -> str:
         cards.append(f'<div class="algo-card k-{kind}"><div class="algo-top"><b>{title}</b>'
                      f'<span class="tag t-{kind}">{venue}</span></div><div class="algo-desc">{desc}</div>'
                      f'<code>strategy.name: {name}</code></div>')
+    timeline = render_timeline()
     steps = [
         ("1", "Pick a scenario", "A preset loads the thesis settings: dataset, clients, rounds, model."),
         ("2", "Choose algorithms", "Tick one or several; several run in a queue on the same data split."),
@@ -1236,7 +1371,7 @@ def render_guide() -> str:
     step_html = "".join(f'<div class="step"><div class="step-n">{n}</div><div><b>{t}</b><p>{d}</p></div></div>'
                         for n, t, d in steps)
     return (f'<div class="guide"><h2>How it works</h2><div class="steps">{step_html}</div>'
-            f'<h2>Algorithms</h2><div class="algo-grid">{"".join(cards)}</div>'
+            f'<h2>Algorithms</h2>{timeline}<div class="algo-grid">{"".join(cards)}</div>'
             '<h2>Tips</h2><ul class="tips">'
             '<li>On Colab set <b>DataLoader workers</b> to 2 and the output/download folders to Google Drive.</li>'
             '<li>For a fast check use the <b>Quick demo</b> scenario or set the model to <code>simple_cnn</code>.</li>'
@@ -1771,6 +1906,80 @@ def partition_frame(manager, max_clients: int = 40) -> pd.DataFrame:
         {"client": "str", "samples": "int64", "class": "str"})
 
 
+#: Class names of the built-in datasets (MedMNIST's own label table, CIFAR-10's order).
+CLASS_NAMES: Dict[str, List[str]] = {
+    "cifar10": ["airplane", "automobile", "bird", "cat", "deer", "dog", "frog", "horse", "ship", "truck"],
+    "organamnist": ["bladder", "femur-left", "femur-right", "heart", "kidney-left", "kidney-right", "liver",
+                    "lung-left", "lung-right", "pancreas", "spleen"],
+    "pathmnist": ["adipose", "background", "debris", "lymphocytes", "mucus", "smooth muscle",
+                  "normal colon mucosa", "cancer-associated stroma", "colorectal adenocarcinoma epithelium"],
+}
+#: Class colours of the split figure: muted and distinct; the teal accent is left out.
+CLASS_COLORS = ["#3f6f8f", "#b4833c", "#a8574f", "#6f8f5a", "#8a6fa3", "#4d8b9a", "#c29a5b", "#7a5c4f",
+                "#5b7fa6", "#9b6b8e", "#8f8a4e", "#b07a5a"]
+#: Clients drawn in the split figure.
+SPECIMEN_MAX_CLIENTS = 100
+
+
+def _nice_step(top: float, ticks: int = 4) -> float:
+    raw = max(top, 1) / ticks
+    mag = 10 ** math.floor(math.log10(raw))
+    return next(m * mag for m in (1, 2, 2.5, 5, 10) if m * mag >= raw)
+
+
+def partition_specimen(manager, dataset: str = "", alpha: Optional[float] = None) -> str:
+    """The split as a specimen plate: one column per client, as tall as its share of the
+    data, stacked by class, so the non-IID skew reads at a glance. Hover a band for counts."""
+    n_cls = manager.num_classes
+    parts = manager.partitions[:SPECIMEN_MAX_CLIENTS]
+    counts = np.array([np.bincount(manager.train.labels[p], minlength=n_cls) for p in parts])
+    names = CLASS_NAMES.get(dataset, [])
+    names = names if len(names) == n_cls else [f"class {c}" for c in range(n_cls)]
+    W, H, left, right, top, bottom = 640.0, 300.0, 44.0, 4.0, 8.0, 24.0   # about the panel's size: text stays 1:1
+    pw, ph = W - left - right, H - top - bottom
+    n = len(parts)
+    pitch = pw / max(n, 1)
+    bw = max(1.0, pitch * (0.72 if n <= 40 else 0.8))
+    vmax = counts.sum(1).max() or 1
+    step = _nice_step(vmax)
+    ymax = step * math.ceil(vmax / step)
+    base = top + ph
+    grid = []
+    for k in range(0, int(ymax / step) + 1):
+        y = base - ph * k * step / ymax
+        grid.append(f'<line class="g" x1="{left}" y1="{y:.1f}" x2="{W - right}" y2="{y:.1f}"/>'
+                    f'<text class="yl" x="{left - 8}" y="{y + 3:.1f}">{int(k * step):,}</text>')
+    cols, every = [], max(1, math.ceil(n / 10))
+    for i, row in enumerate(counts):
+        x = left + i * pitch + (pitch - bw) / 2
+        y = base
+        segs = []
+        for c in range(n_cls):
+            if not row[c]:
+                continue
+            h = ph * row[c] / ymax
+            y -= h
+            segs.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{bw:.1f}" height="{h:.1f}" '
+                        f'fill="{CLASS_COLORS[c % len(CLASS_COLORS)]}"><title>C{i:02d} · '
+                        f'{html.escape(names[c])}: {int(row[c]):,} of {int(row.sum()):,} samples</title></rect>')
+        cols.append("".join(segs))
+        if i % every == 0:
+            cols.append(f'<text class="xl" x="{x + bw / 2:.1f}" y="{H - 10}">C{i:02d}</text>')
+    share = counts.sum(0) / max(counts.sum(), 1)
+    legend = "".join(f'<span><i style="background:{CLASS_COLORS[c % len(CLASS_COLORS)]}"></i>'
+                     f'{html.escape(names[c])}<em>{100 * share[c]:.0f}%</em></span>' for c in range(n_cls))
+    total_clients = len(manager.partitions)
+    cap = [f"{total_clients} clients" + (f", first {n} drawn" if total_clients > n else "")]
+    if alpha is not None:
+        cap.insert(0, f"Dirichlet α {alpha:g}")
+    return (f'<figure class="specimen"><svg viewBox="0 0 {W:.0f} {H:.0f}" role="img" '
+            f'aria-label="Samples per client, stacked by class">{"".join(grid)}{"".join(cols)}'
+            f'<line class="base" x1="{left}" y1="{base}" x2="{W - right}" y2="{base}"/></svg>'
+            f'<div class="legend">{legend}</div>'
+            f'<figcaption><b>Fig. 1</b> Samples per client, stacked by class · {" · ".join(cap)}</figcaption>'
+            '</figure>')
+
+
 def partition_stats(manager) -> str:
     sizes = np.array([len(p) for p in manager.partitions])
     labs = np.array([len(s[0]) for s in manager.splits])
@@ -1785,16 +1994,22 @@ def partition_stats(manager) -> str:
         _kpi("Classes / client", f"{cls_per_client.mean():.1f}", f"min {cls_per_client.min()} · "
                                                                  f"max {cls_per_client.max()}", "a4"),
     ]
-    note = ""
-    if len(sizes) > 40:
-        note = '<div class="muted small">Chart shows the first 40 clients.</div>'
-    return '<div class="kpi-grid four">' + "".join(cards) + "</div>" + note
+    return '<div class="kpi-grid four">' + "".join(cards) + "</div>"
 
 
 # ------------------------------------------------------------------ app
-THEME_ARGS = dict(primary_hue="teal", secondary_hue="zinc", neutral_hue="zinc", radius_size="md")
-#: Primary buttons: the teal accent on light, an off-white with dark text on dark.
-THEME_SET = dict(button_primary_background_fill="#0f766e", button_primary_background_fill_hover="#115e59",
+THEME_ARGS = dict(primary_hue="teal", secondary_hue="stone", neutral_hue="stone", radius_size="md")
+#: Lab paper by day, instrument graphite by night. Primary buttons: the teal accent on light,
+#: an off-white with dark text on dark.
+THEME_SET = dict(body_background_fill="#f4f3ee", body_background_fill_dark="#121211",
+                 background_fill_primary="#fbfaf7", background_fill_primary_dark="#181817",
+                 background_fill_secondary="#f0efe9", background_fill_secondary_dark="#1e1e1c",
+                 block_background_fill="#fbfaf7", block_background_fill_dark="#1a1a18",
+                 border_color_primary="#e2e0d8", border_color_primary_dark="#2d2c29",
+                 input_background_fill="#fefefc", input_background_fill_dark="#22221f",
+                 body_text_color="#1d1c1a", body_text_color_dark="#ecebe6",
+                 body_text_color_subdued="#6d6a62", body_text_color_subdued_dark="#9d9a90",
+                 button_primary_background_fill="#0f766e", button_primary_background_fill_hover="#115e59",
                  button_primary_text_color="#ffffff", button_primary_border_color="#0f766e",
                  button_primary_background_fill_dark="*neutral_100",
                  button_primary_background_fill_hover_dark="*neutral_200",
@@ -1812,9 +2027,10 @@ def make_theme():
                           ).set(**THEME_SET)
 
 CSS = r"""
-/* SSFL Studio: graphite neutrals from the Gradio theme, one teal accent, mono for figures.
-   Spacing on a 4px grid; radii: controls 8, cards 12. */
-:root { --ss-a:#0f766e; --ss-a-soft:rgba(15,118,110,.08); --ss-ok:#3f7d4e; --ss-warn:#a16207; --ss-err:#b4413b;
+@import url('https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap');
+/* SSFL Studio: a lab notebook on paper (dark: instrument graphite). One teal accent, a serif
+   for headings and figures, mono for meta. Spacing on a 4px grid; radii: controls 8, cards 12. */
+:root { --ss-serif:"Newsreader", "Iowan Old Style", Georgia, serif; --ss-a:#0f766e; --ss-a-soft:rgba(15,118,110,.08); --ss-ok:#3f7d4e; --ss-warn:#a16207; --ss-err:#b4413b;
   --ss-line:rgba(24,24,27,.08); --ss-ease:cubic-bezier(.2,0,0,1); }
 .dark { --ss-a:#5fb3a7; --ss-a-soft:rgba(95,179,167,.10); --ss-ok:#7fb48a; --ss-warn:#d4a24c; --ss-err:#e07a72;
   --ss-line:rgba(250,250,250,.08); }
@@ -1824,14 +2040,14 @@ footer { display:none !important; }
 .gradio-container { font-variant-numeric: tabular-nums; }
 
 /* header */
-.hero { display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap;
-  padding:8px 0 16px; margin-bottom:8px; border-bottom:1px solid var(--ss-line); }
-.hero-main { display:flex; align-items:center; gap:12px; min-width:0; }
-.hero h1 { margin:0 !important; font-size:20px !important; font-weight:600 !important; letter-spacing:-.01em;
-  line-height:1.2 !important; }
+.hero { display:flex; justify-content:space-between; align-items:flex-end; gap:16px; flex-wrap:wrap;
+  padding:12px 0 16px; margin-bottom:8px; border-bottom:3px double var(--border-color-primary); }
+.hero-main { display:flex; align-items:center; gap:16px; min-width:0; }
+.hero h1 { margin:0 !important; font-family:var(--ss-serif); font-size:32px !important; font-weight:500 !important;
+  letter-spacing:-.015em; line-height:1.1 !important; }
 .hero p { margin:4px 0 0 !important; font-size:13px; line-height:1.4; max-width:600px;
   color:var(--body-text-color-subdued) !important; }
-.logo { width:32px; height:32px; flex:none; color:var(--ss-a); }
+.logo { width:40px; height:40px; flex:none; color:var(--ss-a); }
 .chips { display:flex; gap:16px; flex-wrap:wrap; font-family:var(--font-mono); font-size:12px;
   color:var(--body-text-color-subdued); }
 .chip { display:inline-flex; align-items:center; gap:8px; white-space:nowrap; }
@@ -1846,8 +2062,8 @@ footer { display:none !important; }
 /* panels and section titles */
 .panel { border-radius:12px !important; }
 .sec-title { display:flex; align-items:baseline; gap:8px; margin:0 0 4px; }
-.sec-title .n { font-family:var(--font-mono); font-size:12px; color:var(--body-text-color-subdued); min-width:12px; }
-.sec-title b { font-size:14px; font-weight:500; }
+.sec-title .n { font-family:var(--font-mono); font-size:12px; color:var(--ss-a); min-width:16px; }
+.sec-title b { font-family:var(--ss-serif); font-size:18px; font-weight:500; letter-spacing:-.005em; }
 .sec-title span.muted { font-size:12px; margin-left:4px; }
 .muted { color:var(--body-text-color-subdued); font-weight:400; margin-left:8px; }
 .small { font-size:12px; margin-top:8px; }
@@ -1875,7 +2091,7 @@ footer { display:none !important; }
   background:var(--block-background-fill); }
 .algo-card.k-featured { border-color: color-mix(in srgb, var(--ss-a) 40%, transparent); }
 .algo-top { display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:4px; }
-.algo-top b { font-size:14px; font-weight:500; }
+.algo-top b { font-family:var(--ss-serif); font-size:17px; font-weight:500; }
 .algo-desc { font-size:13px; line-height:1.5; color:var(--body-text-color-subdued); }
 .algo-card code { display:inline-block; margin-top:8px; font-size:12px; }
 .algo-note { grid-column:1/-1; font-size:12px; color:var(--body-text-color-subdued); }
@@ -1903,6 +2119,20 @@ button:active { transform: scale(.98); }
 .status-error .dot { background:var(--ss-err); }
 @keyframes live { 50% { opacity:.35; } }
 @media (prefers-reduced-motion: reduce) { .status-running .dot { animation:none; } }
+.status.has-ring { display:grid; grid-template-columns:184px minmax(0,1fr); gap:24px; align-items:center; }
+.status-body { min-width:0; }
+.fedring { width:184px; height:184px; display:block; overflow:visible; }
+.fedring .orbit { fill:none; stroke:var(--border-color-primary); stroke-width:1; stroke-dasharray:2 4; }
+.fedring .spokes line { stroke:var(--ss-a); stroke-width:1; opacity:.4; }
+.fedring .nodes circle { fill:var(--body-text-color); }
+.fedring .nodes circle.on { fill:var(--ss-a); fill-opacity:1; stroke:var(--block-background-fill); stroke-width:1.5; }
+.fedring .hub { fill:var(--block-background-fill); stroke:var(--border-color-primary); }
+.status-running .fedring .hub { stroke:var(--ss-a); }
+.fedring .hub-r { font-family:var(--ss-serif); font-size:24px; text-anchor:middle; fill:var(--body-text-color);
+  font-variant-numeric: lining-nums tabular-nums; }
+.fedring .hub-of { font-family:var(--font-mono); font-size:10px; text-anchor:middle; fill:var(--body-text-color-subdued); }
+@media (max-width: 640px) { .status.has-ring { grid-template-columns:1fr; justify-items:center; }
+  .status-body { width:100%; } }
 .rd { margin-left:auto; font-family:var(--font-mono); font-size:12px; color:var(--body-text-color-subdued);
   white-space:nowrap; }
 .rd b { color:var(--body-text-color); font-weight:500; }
@@ -1955,13 +2185,46 @@ button:active { transform: scale(.98); }
 .kpi { border-radius:12px; padding:12px 16px; border:1px solid var(--border-color-primary);
   background: var(--block-background-fill); }
 .kpi-label { font-size:12px; color:var(--body-text-color-subdued); }
-.kpi-value { font-size:24px; font-weight:500; line-height:1.25; margin-top:4px; letter-spacing:-.01em; }
+.kpi-value { font-family:var(--ss-serif); font-size:30px; font-weight:400; line-height:1.15; margin-top:4px;
+  letter-spacing:-.01em; font-variant-numeric: lining-nums tabular-nums; }
 .kpi.a1 .kpi-value { color:var(--ss-a); }
 .kpi-value span { font-size:14px; margin-left:2px; color:var(--body-text-color-subdued); }
 .kpi-sub { font-size:12px; color:var(--body-text-color-subdued); min-height:16px; margin-top:4px; }
 
+/* figures: the split specimen and the guide timeline */
+figure.specimen, figure.timeline { margin:12px 0 0; }
+.specimen svg, .timeline svg { width:100%; height:auto; display:block; overflow:visible; }
+.specimen .g { stroke:var(--border-color-primary); stroke-width:1; }
+.specimen .base { stroke:var(--body-text-color); stroke-width:1; opacity:.5; }
+.specimen rect { stroke:var(--block-background-fill); stroke-width:.75; transition: opacity .15s var(--ss-ease); }
+.specimen svg:hover rect { opacity:.55; }
+.specimen svg rect:hover { opacity:1; }
+.specimen .yl { font-family:var(--font-mono); font-size:11px; text-anchor:end; fill:var(--body-text-color-subdued); }
+.specimen .xl { font-family:var(--font-mono); font-size:11px; text-anchor:middle; fill:var(--body-text-color-subdued); }
+.specimen .legend { display:flex; flex-wrap:wrap; gap:4px 16px; margin-top:12px; font-size:12px; }
+.specimen .legend span { display:inline-flex; align-items:center; gap:8px; }
+.specimen .legend i { width:10px; height:10px; border-radius:2px; display:inline-block; }
+.specimen .legend em { font-style:normal; font-family:var(--font-mono); color:var(--body-text-color-subdued); }
+figure figcaption { margin-top:12px; font-size:13px; color:var(--body-text-color-subdued); }
+figure figcaption b { font-family:var(--ss-serif); font-weight:500; color:var(--body-text-color); margin-right:4px; }
+.timeline { padding:16px 20px; border:1px solid var(--border-color-primary); border-radius:12px;
+  background:var(--block-background-fill); margin-bottom:12px !important; }
+.timeline .axis { stroke:var(--body-text-color); opacity:.35; }
+.timeline .tick { stroke:var(--body-text-color); opacity:.35; }
+.timeline .yr { font-family:var(--font-mono); font-size:10px; text-anchor:middle; dominant-baseline:hanging;
+  fill:var(--body-text-color-subdued); transform: translateY(4px); }
+.timeline .lane { font-family:var(--font-mono); font-size:11px; fill:var(--body-text-color-subdued); }
+.timeline .lane-l { stroke:var(--border-color-primary); stroke-width:2; }
+.timeline .lead { stroke:var(--border-color-primary); }
+.timeline .pt { fill:var(--body-text-color); }
+.timeline .pt.feat { fill:var(--ss-a); stroke:var(--block-background-fill); stroke-width:2; }
+.timeline .nm { font-family:var(--ss-serif); font-size:17px; fill:var(--body-text-color); }
+.timeline .nm.feat { fill:var(--ss-a); }
+.timeline .vn { font-family:var(--font-mono); font-size:10px; fill:var(--body-text-color-subdued); }
+
 /* guide */
-.guide h2 { font-size:18px !important; font-weight:500 !important; margin:24px 0 12px !important; }
+.guide h2 { font-family:var(--ss-serif); font-size:24px !important; font-weight:500 !important;
+  margin:28px 0 12px !important; }
 .steps { display:grid; grid-template-columns: repeat(auto-fill, minmax(260px,1fr)); gap:8px; }
 .step { display:flex; gap:12px; border-radius:12px; padding:12px 16px; border:1px solid var(--border-color-primary);
   background:var(--block-background-fill); }
@@ -1975,7 +2238,8 @@ button:active { transform: scale(.98); }
 .param-group { border-radius:12px !important; }
 /* run details */
 .details .dhead { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin:4px 0 12px; }
-.details h3 { margin:0 !important; font-size:16px !important; font-weight:500 !important; word-break:break-all; }
+.details h3 { margin:0 !important; font-family:var(--ss-serif); font-size:20px !important; font-weight:500 !important;
+  word-break:break-all; }
 .badge { font-size:12px; font-weight:500; padding:2px 8px; border-radius:6px; white-space:nowrap;
   border:1px solid var(--border-color-primary); }
 .b-finished { color:var(--ss-ok); }
@@ -2028,7 +2292,7 @@ def gpu_usage() -> str:
 
 
 def _section(n: str, title: str, hint: str = "") -> str:
-    return (f'<div class="sec-title"><div class="n">{n}</div><b>{title}</b>'
+    return (f'<div class="sec-title"><div class="n">§{n}</div><b>{title}</b>'
             + (f'<span class="muted">{hint}</span>' if hint else "") + "</div>")
 
 
@@ -2278,12 +2542,7 @@ def build_app():
                             with gr.Tab("Data split", id="partition", render_children=True):
                                 part_stats = gr.HTML('<div class="algo-info empty">Press <b>Preview split</b> '
                                                      'to see how the data is divided between clients.</div>')
-                                part_plot = gr.BarPlot(pd.DataFrame({"client": pd.Series(dtype="str"),
-                                                                     "samples": pd.Series(dtype="int64"),
-                                                                     "class": pd.Series(dtype="str")}),
-                                                       x="client", y="samples", color="class",
-                                                       title="Samples per client, coloured by class",
-                                                       height=360, sort="x")
+                                part_plot = gr.HTML("")
                             with gr.Tab("Speed check", id="speed"):
                                 speed_info = gr.HTML(
                                     '<div class="algo-info empty">Press <b>Speed check</b> to time a few rounds of '
@@ -2572,15 +2831,8 @@ def build_app():
                        warn(err), gr.Tabs(selected="partition"))
                 return
             dm = result["dm"]
-            frame = partition_frame(dm)
-            yield (plot_update(frame, "class"), partition_stats(dm), gr.update(visible=False),
-                   gr.Tabs(selected="partition"))
-            # The bar chart does not rebuild its colour scale when data and colours arrive in
-            # the same update (bars came out uncoloured). Re-sending a changed colour map once
-            # the data is in place forces that rebuild; the extra key matches no bar.
-            time.sleep(0.5)
-            yield (gr.update(color_map={**color_map(frame, "class"), "​": "#000000"}),
-                   gr.update(), gr.update(), gr.update())
+            yield (partition_specimen(dm, cfg.data.dataset, cfg.data.alpha), partition_stats(dm),
+                   gr.update(visible=False), gr.Tabs(selected="partition"))
 
         on_preview.__annotations__["request"] = gr.Request
         preview_btn.click(on_preview, cfg_inputs, [part_plot, part_stats, notice, dash_tabs],
