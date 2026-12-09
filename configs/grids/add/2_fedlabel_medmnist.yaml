@@ -1,0 +1,24 @@
+# ADD phase 2: FedLabel on the cross-silo datasets (ADD Sections 3.1, 3.3, 5.1).
+# OrganAMNIST and PathMNIST, 5 % and 20 % labels, alpha 0.1 and 1.0: 8 runs, 1,000 rounds, seed 42.
+seeds: [42]
+
+common:
+  data.augment_device: gpu
+  strategy.cudnn_benchmark: true
+
+algorithms:
+  fedlabel:
+    beta: 0.5
+    lambda0: 1.0
+    lambda_u: 1.0
+    sup_epochs: 1                 # tau = 1 local epoch on labeled data
+    unsup_epochs: 1
+    confidence: variance          # h(.) = variance of the logits (ADD 3.1.2)
+    selection: adaptive
+    unsup_reduction: batch        # ADD Eq. 3: average over the whole unlabeled set
+    weight_by_used: false         # ADD Eq. 5: server weights by client dataset size |D_k|
+
+experiments:
+  - {config: configs/organamnist_fedlabel.yaml, labeled_ratio: [0.05, 0.2], alpha: [0.1, 1.0]}
+  - {config: configs/pathmnist_fedlabel.yaml, labeled_ratio: [0.05, 0.2], alpha: [0.1, 1.0],
+     overrides: {data.aug_policy: standard}}

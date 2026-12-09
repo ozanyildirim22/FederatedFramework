@@ -1,0 +1,21 @@
+# ADD phase 1: FedAvg baselines (ADD Section 5.2, Table 2), rerun with the current framework so that
+# FedLabel and FedAvg come from the same pipeline. Low baselines = labeled data only (Case 1 ratios),
+# high baselines = 100 % labels (the "fully supervised FedAvg" of ADD Eq. 7).
+# 18 runs, 1,000 rounds (presets), seed 42.
+#   python -m ssfl --grid configs/grids/add/1_fedavg.yaml --dry-run
+seeds: [42]
+
+common:
+  data.augment_device: gpu
+  strategy.cudnn_benchmark: true
+
+algorithms:
+  fedavg: {}
+
+experiments:
+  # Cross-silo: ResNet-18, 10 clients, C = 1.0
+  - {config: configs/organamnist_fedlabel.yaml, labeled_ratio: [0.05, 0.2, 1.0], alpha: [0.1, 1.0]}
+  - {config: configs/pathmnist_fedlabel.yaml, labeled_ratio: [0.05, 0.2, 1.0], alpha: [0.1, 1.0],
+     overrides: {data.aug_policy: standard}}      # ADD 3.3: flip + crop, RandAugment N=1 M=10
+  # Cross-device: ResNet-34, 100 clients, C = 0.1
+  - {config: configs/cifar10_fedlabel.yaml, labeled_ratio: [0.2, 0.5, 1.0], alpha: [0.1, 1.0]}

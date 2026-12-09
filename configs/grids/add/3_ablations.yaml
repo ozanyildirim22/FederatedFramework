@@ -1,0 +1,41 @@
+# ADD phase 3: ablations on lambda_0, tau and beta (ADD Section 5.1, "Hyperparameter Isolation").
+# OrganAMNIST, 5 % labels, alpha 0.1 (the most label-scarce non-IID setting). The default run
+# (lambda_0 = 1, tau = 1 epoch, beta = 0.5) comes from phase 2. 8 runs, 1,000 rounds, seed 42.
+seeds: [42]
+
+common:
+  data.augment_device: gpu
+  strategy.cudnn_benchmark: true
+
+algorithms:
+  fedlabel:
+    beta: 0.5
+    lambda0: 1.0
+    lambda_u: 1.0
+    sup_epochs: 1
+    unsup_epochs: 1
+    confidence: variance
+    selection: adaptive
+    unsup_reduction: batch
+    weight_by_used: false
+
+experiments:
+  # lambda_0: maximum consistency weight (0 = no global-local consistency term)
+  - {config: configs/organamnist_fedlabel.yaml, labeled_ratio: [0.05], alpha: [0.1], tag: lambda0_0,
+     algorithm_params: {fedlabel: {lambda0: 0.0}}}
+  - {config: configs/organamnist_fedlabel.yaml, labeled_ratio: [0.05], alpha: [0.1], tag: lambda0_0p5,
+     algorithm_params: {fedlabel: {lambda0: 0.5}}}
+  - {config: configs/organamnist_fedlabel.yaml, labeled_ratio: [0.05], alpha: [0.1], tag: lambda0_2,
+     algorithm_params: {fedlabel: {lambda0: 2.0}}}
+  # tau: local supervised epochs (ADD 5.1)
+  - {config: configs/organamnist_fedlabel.yaml, labeled_ratio: [0.05], alpha: [0.1], tag: tau_2ep,
+     algorithm_params: {fedlabel: {sup_epochs: 2}}}
+  - {config: configs/organamnist_fedlabel.yaml, labeled_ratio: [0.05], alpha: [0.1], tag: tau_5ep,
+     algorithm_params: {fedlabel: {sup_epochs: 5}}}
+  # beta: pseudo-label confidence threshold
+  - {config: configs/organamnist_fedlabel.yaml, labeled_ratio: [0.05], alpha: [0.1], tag: beta_0p3,
+     algorithm_params: {fedlabel: {beta: 0.3}}}
+  - {config: configs/organamnist_fedlabel.yaml, labeled_ratio: [0.05], alpha: [0.1], tag: beta_0p7,
+     algorithm_params: {fedlabel: {beta: 0.7}}}
+  - {config: configs/organamnist_fedlabel.yaml, labeled_ratio: [0.05], alpha: [0.1], tag: beta_0p9,
+     algorithm_params: {fedlabel: {beta: 0.9}}}

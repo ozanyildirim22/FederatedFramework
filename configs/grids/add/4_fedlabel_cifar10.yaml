@@ -1,0 +1,21 @@
+# ADD phase 4: FedLabel on the cross-device dataset (ADD Sections 3.3, 5.1).
+# CIFAR-10, ResNet-34, 100 clients, C = 0.1, 20 % and 50 % labels, alpha 0.1 and 1.0:
+# 4 runs, 1,000 rounds, seed 42. The most expensive phase: run it last.
+seeds: [42]
+
+common:
+  data.augment_device: gpu
+  strategy.cudnn_benchmark: true
+
+algorithms:
+  fedlabel:
+    beta: 0.5
+    lambda0: 1.0
+    lambda_u: 1.0
+    confidence: variance
+    selection: adaptive
+    unsup_reduction: batch
+    weight_by_used: false
+
+experiments:
+  - {config: configs/cifar10_fedlabel.yaml, labeled_ratio: [0.2, 0.5], alpha: [0.1, 1.0]}
