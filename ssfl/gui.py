@@ -2414,10 +2414,12 @@ def build_app():
                                 hflip = gr.Dropdown(["auto", "on", "off"], value=v["data.hflip"],
                                                     label="Horizontal flip",
                                                     info="auto = off for OrganAMNIST (left/right organ classes)")
-                                aug_policy = gr.Dropdown(["standard", "pathology"], value=v["data.aug_policy"],
+                                aug_policy = gr.Dropdown(["standard", "pathology", "randaugment_only"], value=v["data.aug_policy"],
                                                          label="Augmentation policy",
                                                          info="pathology = H&E tissue (PathMNIST): 90° rotations, "
-                                                              "stain jitter, no Solarize / Posterize / Equalize")
+                                                              "stain jitter, no Solarize / Posterize / Equalize; "
+                                                              "randaugment_only = no flip / crop, RandAugment on "
+                                                              "the strong view only (FedLabel paper)")
                             with gr.Row():
                                 holdout = gr.Dropdown(["official", "resplit"], value=v["data.holdout"],
                                                       label="Test set",

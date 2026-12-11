@@ -152,3 +152,20 @@ def test_labeled_aug_none_gives_plain_labeled_batches(device):
     assert key(weak) != key(plain_a)
     with pytest.raises(ValueError):
         first_batch("strong")
+
+
+@pytest.mark.parametrize("device", ["cpu", "gpu"])
+def test_randaugment_only_policy(tmp_path, device):
+    """randaugment_only: no flip / crop; weak view = plain image, strong view = RandAugment only."""
+    x = _tissue(8)
+    gpu = GPUAugment(28, MEAN, STD, policy="randaugment_only")
+    assert torch.equal(gpu.weak_view(x), gpu.test_view(x))           # weak = plain image
+    assert gpu.strong_view(x).shape == x.shape
+    fac = AugmentationFactory(28, MEAN, STD, policy="randaugment_only")
+    assert not any(isinstance(t, (T.RandomCrop, T.RandomHorizontalFlip)) for t in fac.weak().transforms)
+    assert [type(t) for t in fac.strong().transforms][:1] == [T.RandAugment]
+    pil = Image.fromarray(x[0].permute(1, 2, 0).numpy())
+    assert torch.equal(fac.weak()(pil), fac.test()(pil))
+    hist = Experiment(tiny_cfg(out=tmp_path, **{"data.aug_policy": "randaugment_only",
+                                                "data.augment_device": device}), verbose=False).run()
+    assert len(hist) == 2

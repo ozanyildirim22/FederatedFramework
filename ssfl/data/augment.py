@@ -1,6 +1,6 @@
 """Augmentation Factory: weak / strong views of the same sample.
 
-Two policies (``data.aug_policy``):
+Three policies (``data.aug_policy``):
 
 * ``standard``  - the FedLabel / FixMatch setup used for every dataset so far: flip + padded
   random crop (weak), plus RandAugment (strong).
@@ -12,6 +12,10 @@ Two policies (``data.aug_policy``):
   follows Tellez et al. 2019 ("HED-light" / "HED-strong"): each image is split into its
   haematoxylin / eosin / DAB optical densities, every channel is scaled by
   ``U(1 - s, 1 + s)`` and shifted by ``U(-s, s)``, and the image is recombined.
+* ``randaugment_only`` - only the augmentation the FedLabel paper names (eq. 5): RandAugment
+  on the strong view, no flip and no crop anywhere. Labeled images and the weak view (used for
+  confidence and pseudo-labels) are the plain images; the strong view is RandAugment of the
+  plain image (+ Cutout only if ``data.cutout``).
 """
 from __future__ import annotations
 
@@ -22,7 +26,7 @@ import torch
 from PIL import Image
 from torchvision import transforms as T
 
-AUG_POLICIES = ("standard", "pathology")
+AUG_POLICIES = ("standard", "pathology", "randaugment_only")
 #: RandAugment operations the pathology policy leaves out (unrealistic stain colours; MedAugment
 #: also excludes Solarize and Equalize for medical images)
 PATHOLOGY_EXCLUDED_OPS = frozenset({"Solarize", "Posterize", "Equalize"})
@@ -123,6 +127,8 @@ class AugmentationFactory:
         orient = ([RandomRot90()] if policy == "pathology" and hflip else []) + \
                  ([T.RandomHorizontalFlip()] if hflip else [])
         crop = [T.RandomCrop(image_size, padding=pad, padding_mode="reflect")]
+        if policy == "randaugment_only":                  # no flip / crop anywhere
+            orient, crop = [], []
         self._weak = orient + crop + ([HEDJitter(STAIN_WEAK)] if policy == "pathology" else [])
         self._strong_base = orient + crop + ([HEDJitter(STAIN_STRONG)] if policy == "pathology" else [])
         self._strong_extra = []

@@ -15,6 +15,8 @@ dataset lives on the training device as one ``uint8`` tensor (OrganAMNIST
 * ``data.aug_policy: pathology`` adds a random 90-degree rotation to both views, light H&E stain
   jitter to the weak view and strong stain jitter to the strong one, and drops Solarize /
   Posterize / Equalize from RandAugment, as ``AugmentationFactory`` does.
+* ``data.aug_policy: randaugment_only``: no flip and no crop; weak view = the plain image,
+  strong view = RandAugment of it.
 
 The views are statistically the same as the CPU ones, but not bit-identical
 (tensor vs PIL backends, and the random draws are made in batches). Use the CPU
@@ -81,6 +83,8 @@ class GPUAugment:
     def weak(self, x: torch.Tensor) -> torch.Tensor:
         """uint8 (B, C, H, W) -> uint8, random flip + reflect-padded random crop per sample
         (``pathology``: also a random 90-degree rotation; stain jitter comes in the views)."""
+        if self.policy == "randaugment_only":       # plain image: no flip, no crop
+            return x
         b, _, h, w = x.shape
         if self.rot90:
             x = self._rot90(x)

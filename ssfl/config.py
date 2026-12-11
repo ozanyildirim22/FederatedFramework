@@ -28,6 +28,8 @@ class DataConfig:
     aug_policy: str = "standard"        # standard (flip + crop, RandAugment; FedLabel / FixMatch) |
                                         # pathology (H&E histology: 90° rotations, stain jitter, no
                                         # Solarize / Posterize / Equalize; see ssfl/data/augment.py)
+                                        # | randaugment_only (FedLabel paper eq. 5: no flip / crop,
+                                        # RandAugment on the strong view only)
     augment_device: str = "cpu"         # cpu (PIL, exact) | gpu (dataset on the GPU, batched augmentation)
     randaugment_n: int = 1              # RandAugment ops per image (ADD: N = 1)
     randaugment_m: int = 10             # RandAugment magnitude (ADD: 10)
