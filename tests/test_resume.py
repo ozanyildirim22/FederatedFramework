@@ -211,6 +211,21 @@ def test_resumed_run_saved_before_aug_policy_keeps_flip_and_crop(tmp_path):
                              verbose=False).cfg.data.aug_policy == "randaugment_only"
 
 
+def test_resumed_run_saved_before_holdout_keeps_the_official_split(tmp_path):
+    """The 80/5/15 re-split is the default now; a run folder whose config.yaml has no
+    data.holdout / data.val_ratio trained on the official split without validation and keeps it."""
+    import yaml
+    folder = write_queued_run(cfg_for(tmp_path, **{"server.rounds": 1}))
+    raw = yaml.safe_load((folder / "config.yaml").read_text(encoding="utf-8"))
+    assert (raw["data"]["holdout"], raw["data"]["val_ratio"], raw["data"]["test_ratio"]) == ("resplit", 0.05, 0.15)
+    del raw["data"]["holdout"], raw["data"]["val_ratio"]
+    (folder / "config.yaml").write_text(yaml.safe_dump(raw), encoding="utf-8")
+    data = Experiment.resume(folder, verbose=False).cfg.data
+    assert (data.holdout, data.val_ratio) == ("official", 0.0)
+    data = Experiment.resume(folder, ["data.holdout=resplit", "data.val_ratio=0.05"], verbose=False).cfg.data
+    assert (data.holdout, data.val_ratio) == ("resplit", 0.05)
+
+
 def test_run_records_its_branch_and_a_branch_change_on_resume(tmp_path, monkeypatch, capsys):
     """summary.json -> environment.branch; resuming on another branch keeps both."""
     import ssfl.runinfo as runinfo

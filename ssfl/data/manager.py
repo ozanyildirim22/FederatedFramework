@@ -109,8 +109,9 @@ def make_holdout(parts, mode: str, val_ratio: float, test_ratio: float, seed: in
       ``1 - val_ratio - test_ratio`` / ``val_ratio`` / ``test_ratio``: the FedLabel paper's
       80% / 5% / 15% (appendix A) with ``val_ratio 0.05, test_ratio 0.15``.
 
-    Uses its own random stream, so the default (official, no validation) partitions the
-    clients exactly as before."""
+    ``resplit`` 0.05 / 0.15 is the default (2026-12-11 on); runs before used ``official`` with
+    no validation set. Uses its own random stream, so ``official`` without validation still
+    partitions the clients exactly as before."""
     train, test = parts[0], parts[1]
     if mode not in ("official", "resplit"):
         raise ValueError(f"Unknown holdout '{mode}' (official | resplit)")

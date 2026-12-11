@@ -14,14 +14,13 @@
 # Use seeds: [42] for a single pass. The ablations below run with seed 42 only.
 seeds: [42, 43, 44]
 
-# The FedLabel paper's test protocol (appendix A): pool all splits and re-divide 80% train /
-# 5% validation / 15% test; the Results tab then also offers "test accuracy at the best
-# validation round". The ADD uses the datasets' official test sets (the default). Switching this
-# changes every run, so give such a grid its own output_dir:
+# Test protocol: the FedLabel paper's (appendix A) is the default: pool all splits and re-divide
+# 80% train / 5% validation / 15% test; the Results tab then also offers "test accuracy at the
+# best validation round". For the datasets' official test sets instead (the ADD; runs before
+# 2026-12-11), which changes every run, give such a grid its own output_dir:
 # common:
-#   data.holdout: resplit
-#   data.val_ratio: 0.05
-#   data.test_ratio: 0.15
+#   data.holdout: official
+#   data.val_ratio: 0
 
 algorithms:
   fedavg: {}                         # labeled data only (the ADD's low baseline)

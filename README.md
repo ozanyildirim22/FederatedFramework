@@ -103,8 +103,10 @@ h(·) (max-prob, entropy) and strong augmentation on/off, following the paper an
 Like the paper, the main runs use 3 seeds: 146 runs with seed 42 (the presets' seed) first, then 240 for seeds 43 and 44
 (386 in total). The Results tab averages seeds (mean ± std); `seeds: [42]` gives a single pass.
 
-The paper's test protocol (appendix A) is optional: `data.holdout=resplit data.val_ratio=0.05`
-pools all splits and re-divides them 80% train / 5% validation / 15% test. Any run with a
+The paper's test protocol (appendix A) is the default: `data.holdout=resplit data.val_ratio=0.05
+data.test_ratio=0.15` pools all splits and re-divides them 80% train / 5% validation / 15% test.
+`data.holdout=official data.val_ratio=0` uses the datasets' own test sets instead (runs before
+2026-12-11; a resumed run saved before these options existed keeps them). Any run with a
 validation set (`data.val_ratio > 0`) also records `val_*` metrics and the test accuracy at the
 best validation round. Every round records the local training time per client (`client_s`) and
 the server's own time (`server_s`), as in the paper's computation-cost table (Table 7).

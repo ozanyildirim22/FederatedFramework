@@ -204,12 +204,13 @@ class Experiment:
             raise FileNotFoundError(f"{run_dir} is not a run folder (no config.yaml)")
         cfg = ExperimentConfig.from_yaml(run_dir / "config.yaml", overrides)
         cfg.output_dir = str(run_dir.parent)
-        # runs saved before data.aug_policy existed used flip + crop ("standard"), which is no
-        # longer the default: keep it, so a resumed run trains as it started
+        # data settings whose default changed: a config.yaml saved before the option existed
+        # trained with the old value, so keep it and the resumed run trains as it started
+        # (aug_policy: flip + crop; holdout / val_ratio: the official split, no validation set)
         saved = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8")) or {}
-        if "aug_policy" not in (saved.get("data") or {}) and not any(
-                "aug_policy" in str(o) for o in (overrides or [])):
-            cfg.data.aug_policy = "standard"
+        for key, old in (("aug_policy", "standard"), ("holdout", "official"), ("val_ratio", 0.0)):
+            if key not in (saved.get("data") or {}) and not any(key in str(o) for o in (overrides or [])):
+                setattr(cfg.data, key, old)
         ckpt = run_dir / CHECKPOINT
         status = None
         try:

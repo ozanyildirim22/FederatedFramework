@@ -2426,8 +2426,8 @@ def build_app():
                             with gr.Row():
                                 holdout = gr.Dropdown(["official", "resplit"], value=v["data.holdout"],
                                                       label="Test set",
-                                                      info="official = dataset's test split (ADD) · resplit = "
-                                                           "pool all and re-divide (paper 80/5/15)")
+                                                      info="resplit (default) = pool all and re-divide "
+                                                           "(paper 80/5/15) · official = dataset's test split (ADD)")
                                 val_ratio = gr.Number(v["data.val_ratio"], label="Validation share",
                                                       info="0 = none · paper 0.05 · official: share of train")
                                 test_ratio = gr.Number(v["data.test_ratio"], label="Test share (resplit)",

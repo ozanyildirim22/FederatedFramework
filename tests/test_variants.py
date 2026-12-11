@@ -628,11 +628,15 @@ def test_holdout_resplit_and_validation_set():
     # official + val_ratio: validation carved from the training set, test untouched
     a, v, t = make_holdout((tr, te), "official", 0.1, 0.15, seed=0)
     assert (len(a), len(v), t is te) == (1800, 200, True)
-    # default: no validation set, and the client partition is exactly as before
+    # default: the 80 / 5 / 15 re-split with a validation set
     dm = DataManager(DataConfig(dataset="synthetic", num_workers=0), 4, seed=0)
+    assert (len(dm.train), len(dm.val), len(dm.test)) == (1920, 120, 360) and dm.val_loader() is not None
+    # official without validation: no validation set, and the client partition is exactly as before
+    official = dict(dataset="synthetic", num_workers=0, holdout="official", val_ratio=0.0)
+    dm = DataManager(DataConfig(**official), 4, seed=0)
     assert dm.val is None and dm.val_loader() is None and len(dm.train) == 2000
     old = [np.array(p) for p in dm.partitions]
-    dm2 = DataManager(DataConfig(dataset="synthetic", num_workers=0), 4, seed=0)
+    dm2 = DataManager(DataConfig(**official), 4, seed=0)
     assert all(np.array_equal(x, y) for x, y in zip(old, dm2.partitions))
     with pytest.raises(ValueError):
         make_holdout((tr, te), "nope", 0, 0.15, 0)
