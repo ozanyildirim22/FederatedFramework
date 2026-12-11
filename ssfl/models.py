@@ -80,7 +80,7 @@ class _CifarResNet(nn.Module):
     default_stem = "cifar"
 
     def __init__(self, num_classes: int, in_channels: int = 3, norm: str = "gn", width: int = 64,
-                 stem: str = None):
+                 stem: str = None, zero_init_residual: bool = False):
         super().__init__()
         stem = stem or self.default_stem
         if stem == "cifar":
@@ -102,11 +102,22 @@ class _CifarResNet(nn.Module):
         self.layers = nn.Sequential(*layers)
         self.pool = nn.AdaptiveAvgPool2d(1)
         self.fc = nn.Linear(cin, num_classes)
-        # Zero-init the last norm of every residual branch (Goyal et al., 2017):
-        # each block starts as identity -> much more stable early training.
+        # torchvision's ResNet init (as in the FedLabel reference code): Kaiming-normal convs,
+        # norm weight 1 / bias 0.
         for m in self.modules():
-            if isinstance(m, BasicBlock) and getattr(m.n2, "weight", None) is not None:
-                nn.init.zeros_(m.n2.weight)
+            if isinstance(m, nn.Conv2d):
+                nn.init.kaiming_normal_(m.weight, mode="fan_out", nonlinearity="relu")
+            elif isinstance(m, (nn.BatchNorm2d, nn.GroupNorm)):
+                nn.init.ones_(m.weight)
+                nn.init.zeros_(m.bias)
+        # Optional (model.params.zero_init_residual): zero the last norm of every residual branch
+        # (Goyal et al., 2017), so each block starts as identity. Runs before 2026-12-11 had it
+        # on. With few local steps it leaves 32 of ResNet-34's 36 convs without gradient at the
+        # start and the backbone barely moves; FedLabel at alpha 0.1 stayed near chance.
+        if zero_init_residual:
+            for m in self.modules():
+                if isinstance(m, BasicBlock) and getattr(m.n2, "weight", None) is not None:
+                    nn.init.zeros_(m.n2.weight)
 
     def forward(self, x):
         x = self.pool(self.layers(self.stem(x))).flatten(1)

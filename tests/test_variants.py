@@ -98,6 +98,29 @@ def test_resnet_depths():
         assert len(m.layers) == n_blocks
 
 
+def test_resnet_init_trains_the_whole_backbone():
+    """Default init is torchvision's (residual-branch norms at 1): every conv gets a gradient on the
+    first step. model.params.zero_init_residual brings back the old identity-block init."""
+    from types import SimpleNamespace
+
+    import torch.nn.functional as F
+    from ssfl.models import BasicBlock, build_model
+
+    def zero_grad_convs(params):
+        torch.manual_seed(0)
+        m = build_model(SimpleNamespace(name="resnet18", norm="bn", params=params), 10, 3)
+        F.cross_entropy(m(torch.randn(4, 3, 32, 32)), torch.tensor([1, 1, 1, 1])).backward()
+        convs = [p for n, p in m.named_parameters() if p.dim() == 4]
+        return m, sum(int(p.grad.abs().max() == 0) for p in convs)
+
+    m, frozen = zero_grad_convs({})
+    assert frozen == 0
+    assert all(float(b.n2.weight.min()) == 1.0 for b in m.modules() if isinstance(b, BasicBlock))
+    m, frozen = zero_grad_convs({"zero_init_residual": True})
+    assert frozen == 16      # conv1 + conv2 of all 8 blocks; the stem and shortcuts still learn
+    assert all(float(b.n2.weight.abs().max()) == 0.0 for b in m.modules() if isinstance(b, BasicBlock))
+
+
 def test_imagenet_stem_resnets():
     """resnet*_imagenet: torchvision's stem (7x7 stride 2 + max-pool) - 32x32 -> 8x8, 28x28 -> 7x7;
     the CIFAR-style default keeps the full resolution and its state-dict keys."""
