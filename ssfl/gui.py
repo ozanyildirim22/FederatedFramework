@@ -88,13 +88,17 @@ PARAM_HELP: Dict[str, Tuple[str, Optional[List[str]]]] = {
     "tau": ("Confidence threshold to keep a pseudo-label", None),
     "lambda_u": ("Weight of the unlabeled (pseudo-label) loss", None),
     "beta": ("β: confidence threshold to keep a pseudo-label (paper appendix: 0.3–0.5 best)", None),
-    "sup_steps": ("τ: SGD steps on labeled data (Step 1); empty = use sup_epochs", None),
-    "unsup_steps": ("τ′: SGD steps on unlabeled data (Steps 2–3); empty = use unsup_epochs", None),
+    "sup_steps": ("τ: SGD steps on labeled data (Step 1); empty = Local steps, else sup_epochs, "
+                  "else 15", None),
+    "unsup_steps": ("τ′: SGD steps on unlabeled data (Steps 2–3); empty = Local steps, else "
+                    "unsup_epochs, else 15", None),
     "weight_by_used": ("Aggregation weight r_k = samples used this round (paper's Alg. 1)", None),
     "threshold": ("UDA confidence mask: keep if top probability > threshold", None),
     "lambda0": ("λ₀: scale of the global–local consistency weight", None),
-    "sup_epochs": ("τ: epochs on labeled data (Step 1); empty = local epochs", None),
-    "unsup_epochs": ("τ′: epochs on unlabeled data (Steps 2–3); empty = local epochs", None),
+    "sup_epochs": ("τ in epochs on labeled data (Step 1), if sup_steps and Local steps are empty; "
+                   "empty = 15 steps", None),
+    "unsup_epochs": ("τ′ in epochs on unlabeled data (Steps 2–3), if unsup_steps and Local steps are "
+                     "empty; empty = 15 steps", None),
     "confidence": ("h(·): variance of the logits (ADD), log K − entropy, or max probability",
                    ["variance", "entropy", "max_prob"]),
     "selection": ("Pseudo-label source: adaptive = FedLabel, local/global = ablations",

@@ -522,10 +522,27 @@ def test_fedlabel_aggregation_weight_is_samples_used(tmp_path):
 
 def test_fedlabel_steps_override_epochs():
     from ssfl.config import StrategyConfig
-    s = STRATEGIES.build("fedlabel", StrategyConfig(local_epochs=3), 10, sup_steps=7, unsup_steps=11)
+    s = STRATEGIES.build("fedlabel", StrategyConfig(local_steps=None), 10, sup_steps=7, sup_epochs=2, unsup_epochs=3)
     loader = list(range(4))                                         # 4 batches
     assert s._phase_steps(loader, s.sup_epochs, s.sup_steps) == 7
-    assert s._phase_steps(loader, s.unsup_epochs, None) == 12       # 3 epochs x 4 batches
+    assert s._phase_steps(loader, s.unsup_epochs, s.unsup_steps) == 12   # 3 epochs x 4 batches
+
+
+def test_fedlabel_tau_defaults_to_15_steps():
+    """Nothing set: tau = tau' = 15 steps (no longer one local epoch); local_steps and explicit
+    epochs still win over the default."""
+    from ssfl.config import StrategyConfig
+    from ssfl.strategies.algorithms import DEFAULT_TAU
+    loader = list(range(4))                                         # 4 batches
+    s = STRATEGIES.build("fedlabel", StrategyConfig(local_epochs=3, local_steps=None), 10)
+    assert DEFAULT_TAU == 15
+    assert s._phase_steps(loader, s.sup_epochs, s.sup_steps) == 15
+    assert s._phase_steps(loader, s.unsup_epochs, s.unsup_steps) == 15
+    s = STRATEGIES.build("fedlabel", StrategyConfig(local_steps=5), 10)
+    assert s._phase_steps(loader, s.sup_epochs, s.sup_steps) == 5
+    s = STRATEGIES.build("fedlabel", StrategyConfig(local_steps=None), 10, sup_epochs=2)
+    assert s._phase_steps(loader, s.sup_epochs, s.sup_steps) == 8   # 2 epochs x 4 batches
+    assert s._phase_steps(loader, s.unsup_epochs, s.unsup_steps) == 15
 
 
 def test_fedlabel_threshold_is_strict():
@@ -832,3 +849,11 @@ def test_clear_runs_cli(tmp_path, monkeypatch):
     assert len(list(tmp_path.iterdir())) == 2
     main(["--clear-runs", "--runs-dir", str(tmp_path), "--algorithm", "fedlabel", "--yes"])
     assert [p.name for p in tmp_path.iterdir()] == ["b_fedavg_20261101-000000"]
+
+
+def test_defaults_are_15_steps_and_equal_batches():
+    """Since 2026-12-11: every method takes 15 local steps, unlabeled batch = labeled batch."""
+    from ssfl.config import DataConfig, StrategyConfig
+    assert StrategyConfig().local_steps == 15
+    assert DataConfig().unlabeled_batch_ratio == 1
+    assert DataConfig().batch_size == 20

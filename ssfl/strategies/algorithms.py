@@ -13,6 +13,9 @@ from ..losses import masked_ce, supervised_ce
 from ..registry import STRATEGIES
 from .base import Strategy, round_batches
 
+#: FedLabel's tau / tau' (SGD steps per phase) when no steps, local_steps or epochs are set
+DEFAULT_TAU = 15
+
 
 def _forward_cat(model, *xs):
     """Single forward pass over concatenated inputs (keeps BatchNorm statistics
@@ -220,11 +223,13 @@ class FedLabel(Strategy):
     beta          pseudo-label threshold (strict ``>``).
     lambda0       upper bound of the consistency weight lambda_k.
     lambda_u      weight of the pseudo-label cross-entropy (1 in test1).
-    sup_steps     tau: SGD steps on labeled data. If unset, ``sup_epochs``.
-    unsup_steps   tau': unlabeled batches. If unset, ``unsup_epochs``.
-    sup_epochs    epochs over the labeled data when ``sup_steps`` is unset; default ``strategy.local_epochs``.
-    unsup_epochs  epochs over the unlabeled data when ``unsup_steps`` is unset; default ``strategy.local_epochs``.
-                  ``strategy.local_steps``, if set and no ``*_steps`` is given, gives both phases that many steps.
+    sup_steps     tau: SGD steps on labeled data.
+    unsup_steps   tau': unlabeled batches (SGD steps).
+    sup_epochs    epochs over the labeled data, used when neither ``sup_steps`` nor ``strategy.local_steps`` is set.
+    unsup_epochs  epochs over the unlabeled data, likewise for ``unsup_steps``.
+                  Each phase takes the first of: ``*_steps``, ``strategy.local_steps`` (both phases),
+                  ``*_epochs``, else :data:`DEFAULT_TAU` = 15 steps (tau = tau' = 15, the paper's value;
+                  before 2026-12-11 the fallback was one local epoch).
     weight_by_used  r_k as above; False = the server's ``weight_by`` (dataset size).
     confidence    h(.): ``variance`` | ``entropy`` | ``max_prob`` (see :func:`fedlabel_confidence`).
     selection     ``adaptive`` (FedLabel) | ``local`` | ``global`` (ablations: always one model).
@@ -270,7 +275,9 @@ class FedLabel(Strategy):
             return int(steps)
         if self.cfg.local_steps:
             return int(self.cfg.local_steps)
-        return int(epochs if epochs is not None else self.cfg.local_epochs) * max(1, len(loader))
+        if epochs is not None:
+            return int(epochs) * max(1, len(loader))
+        return DEFAULT_TAU
 
     def num_steps(self, client) -> int:
         return (self._phase_steps(client.data.labeled, self.sup_epochs, self.sup_steps)

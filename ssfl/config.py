@@ -19,8 +19,9 @@ class DataConfig:
     alpha: float = 0.5                  # Dirichlet concentration (smaller = more non-IID)
     min_samples_per_client: int = 10
     labeled_ratio: float = 0.2          # fraction of each client's data that keeps its labels
-    batch_size: int = 64                # labeled batch size
-    unlabeled_batch_ratio: int = 7      # unlabeled batch = ratio * batch_size (FixMatch "mu")
+    batch_size: int = 20                # labeled batch size (FedLabel reference code: 20; before 2026-12-11: 64, presets 32)
+    unlabeled_batch_ratio: int = 1      # unlabeled batch = ratio * batch_size (FixMatch "mu"); 1 = same size as
+                                        # the labeled batch (FedLabel reference code; runs before 2026-12-11: 7)
     num_workers: int = -1               # DataLoader workers; -1 = auto (0 on Windows / small rounds)
     strong_aug: str = "randaugment"     # randaugment | none
     labeled_aug: str = "weak"           # weak: flip + crop on labeled batches | none: no augmentation
@@ -59,7 +60,8 @@ class StrategyConfig:
     """Client-side training protocol / pseudo-labeling strategy."""
     name: str = "fedlabel"              # supervised | pseudolabel | fixmatch | fedlabel | <registered>
     local_epochs: int = 1
-    local_steps: Optional[int] = None   # if set, overrides local_epochs
+    local_steps: Optional[int] = 15     # SGD steps per client per round (FedLabel tau = tau' = 15); overrides
+                                        # local_epochs; null / 0 = use local_epochs (runs before 2026-12-11)
     optimizer: str = "sgd"              # sgd | adam
     lr: float = 0.03
     momentum: float = 0.9
