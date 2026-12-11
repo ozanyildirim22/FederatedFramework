@@ -175,6 +175,7 @@ FIELDS = [
     "data.dataset", "data.root", "data.image_size", "data.partitioner", "data.alpha",
     "data.labeled_ratio", "data.batch_size", "data.unlabeled_batch_ratio", "data.num_workers",
     "data.strong_aug", "data.augment_device", "data.randaugment_n", "data.randaugment_m", "data.cutout",
+    "data.strong_bank",
     "data.split", "data.hflip", "data.aug_policy", "data.holdout", "data.val_ratio", "data.test_ratio",
     "model.name", "model.norm", "model.params",
     "strategy.local_epochs", "strategy.local_steps", "strategy.optimizer",
@@ -186,7 +187,7 @@ FIELDS = [
 ]
 JSON_FIELDS = {"model.params", "server.params"}
 INT_FIELDS = {"seed", "data.image_size", "data.batch_size", "data.unlabeled_batch_ratio",
-              "data.num_workers", "data.randaugment_n", "data.randaugment_m",
+              "data.num_workers", "data.randaugment_n", "data.randaugment_m", "data.strong_bank",
               "strategy.local_epochs", "strategy.local_steps",
               "server.rounds", "server.num_clients", "server.eval_every", "server.checkpoint_every"}
 
@@ -1629,6 +1630,8 @@ def render_run_details(meta: Dict[str, Any], run_dir: Path) -> str:
                            ("horizontal flip", {True: "on", False: "off"}.get(summ.get("hflip"), "on (not recorded)")),
                            ("augmentation policy", data.get("aug_policy", "standard")),
                            ("augmentation on", data.get("augment_device", "cpu")),
+                           ("strong views", f"precomputed, {data['strong_bank']} per image"
+                            if data.get("strong_bank") else "new every step"),
                            ("DataLoader workers", summ.get("num_workers", data.get("num_workers")))])),
         ("Federation", _rows([("clients N", server.get("num_clients")), ("clients per round C", server.get("client_fraction")),
                                  ("rounds", f"{meta['rounds']} / {server.get('rounds')}"),
@@ -2402,6 +2405,10 @@ def build_app():
                                                  info="magnitude (ADD: 10)")
                                 cutout = gr.Checkbox(v["data.cutout"], label="Cutout",
                                                      info="extra erasing on the strong view (not in the ADD)")
+                                strong_bank = gr.Number(v["data.strong_bank"], precision=0, minimum=0,
+                                                        label="Precomputed strong views",
+                                                        info="gpu only: K RandAugment copies per image made "
+                                                             "once before training (faster); 0 = new every step")
                                 split = gr.Dropdown(["random", "stratified"], value=v["data.split"],
                                                     label="Labeled split", info="random = ADD")
                                 hflip = gr.Dropdown(["auto", "on", "off"], value=v["data.hflip"],
@@ -2683,7 +2690,7 @@ def build_app():
         # ============================================================ wiring
         components = [name, seed, device, output_dir,
                       dataset, root, image_size, partitioner, alpha, labeled_ratio, batch_size,
-                      unl_ratio, num_workers, strong_aug, augment_device, ra_n, ra_m, cutout, split, hflip,
+                      unl_ratio, num_workers, strong_aug, augment_device, ra_n, ra_m, cutout, strong_bank, split, hflip,
                       aug_policy, holdout, val_ratio, test_ratio,
                       model_name, norm, model_params,
                       local_epochs, local_steps, optimizer, lr, momentum, weight_decay,

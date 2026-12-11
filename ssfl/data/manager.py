@@ -167,7 +167,13 @@ class DataManager:
         if getattr(cfg, "augment_device", "cpu") not in ("cpu", "gpu"):
             raise ValueError(f"Unknown augment_device '{cfg.augment_device}' (cpu | gpu)")
         self.device = torch.device("cpu")
+        self.strong_bank = int(getattr(cfg, "strong_bank", 0) or 0)
+        if self.strong_bank < 0:
+            raise ValueError("data.strong_bank must be >= 0")
+        if self.strong_bank and not self.on_gpu:
+            raise ValueError("data.strong_bank needs data.augment_device: gpu (Fast GPU mode)")
         self._gpu = None                              # (DeviceDataset train, test, GPUAugment), lazy
+        self._bank = None                             # StrongBank (data.strong_bank > 0), lazy
         self._gpu_val = None
 
     @property
@@ -187,6 +193,15 @@ class DataManager:
                              policy=getattr(self.cfg, "aug_policy", "standard"))
             self._gpu = (DeviceDataset(self.train, self.device), DeviceDataset(self.test, self.device), aug)
         return self._gpu
+
+    def _strong_bank(self):
+        """The precomputed strong views of all clients' unlabeled images (``data.strong_bank``)."""
+        if self._bank is None and self.strong_bank and self.cfg.strong_aug != "none":
+            from .gpu import StrongBank
+            train, _, aug = self._gpu_parts()
+            unl = np.concatenate([s[1] for s in self.splits]) if self.splits else np.array([], int)
+            self._bank = StrongBank(train, unl, aug, self.strong_bank)
+        return self._bank
 
     # -------------------------------------------------------------- workers
     def resolve_workers(self, local_steps: Optional[int], local_epochs: int) -> int:
@@ -222,7 +237,8 @@ class DataManager:
             b = self.cfg.batch_size
             kind = "labeled" if self._labeled_weak() else "labeled_plain"
             labeled = TensorBatches(train, lab_idx, b, True, kind, aug) if len(lab_idx) else None
-            unlabeled = (TensorBatches(train, unl_idx, b * self.cfg.unlabeled_batch_ratio, True, "unlabeled", aug)
+            unlabeled = (TensorBatches(train, unl_idx, b * self.cfg.unlabeled_batch_ratio, True, "unlabeled", aug,
+                                       bank=self._strong_bank())
                          if len(unl_idx) else None)
             return ClientData(cid, labeled, unlabeled, len(lab_idx), len(unl_idx), hist)
         lab_tf = self.aug.weak() if self._labeled_weak() else self.aug.test()
@@ -262,4 +278,6 @@ class DataManager:
                 f"{self.num_classes} classes | {self.num_clients} clients "
                 f"({self.cfg.partitioner}, alpha={self.cfg.alpha}) samples/client "
                 f"min={sizes.min()} mean={sizes.mean():.0f} max={sizes.max()} | "
-                f"labeled={n_lab} ({100 * n_lab / sizes.sum():.1f}%)")
+                f"labeled={n_lab} ({100 * n_lab / sizes.sum():.1f}%)"
+                + (f" | strong bank {self.strong_bank} copies ({self._bank.nbytes / 2**20:.0f} MB)"
+                   if self._bank is not None else ""))

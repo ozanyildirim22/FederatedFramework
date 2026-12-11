@@ -278,6 +278,30 @@ def test_gpu_augmentation_pipeline_runs(tmp_path, strategy):
         assert 0.0 <= hist[-1]["train_pl_acc"] <= 1.0
 
 
+@pytest.mark.parametrize("policy", ["standard", "pathology"])
+def test_strong_bank_runs_and_samples_stored_copies(tmp_path, policy):
+    """data.strong_bank: strong views come from K precomputed copies of each unlabeled image."""
+    cfg = cfg_for(tmp_path, **{"strategy.name": "fedlabel", "data.augment_device": "gpu",
+                               "data.strong_bank": 3, "data.aug_policy": policy})
+    exp = Experiment(cfg, verbose=False)
+    bank = exp.data._bank
+    n_unl = sum(len(s[1]) for s in exp.data.splits)
+    assert bank is not None and bank.bank.shape[:2] == (3, n_unl) and bank.bank.dtype == torch.uint8
+    assert all(c.data.unlabeled.bank is bank for c in exp.clients if c.data.unlabeled is not None)
+    unl = exp.clients[0].data.unlabeled
+    weak, strong, _ = next(iter(unl))
+    assert weak.shape == strong.shape and strong.dtype == torch.float32
+    idx = unl.indices[:5]
+    assert bank.sample(idx).shape == (5,) + tuple(exp.data._gpu[0].images.shape[1:])
+    assert "strong bank 3 copies" in exp.data.summary()
+    assert len(exp.run()) == cfg.server.rounds
+
+
+def test_strong_bank_needs_gpu_augmentation(tmp_path):
+    with pytest.raises(ValueError, match="augment_device"):
+        Experiment(cfg_for(tmp_path, **{"data.strong_bank": 2}), verbose=False)
+
+
 def test_gpu_augment_views_match_cpu_definition():
     import torchvision.transforms.functional as TF
     from ssfl.data.gpu import GPUAugment, _reflect

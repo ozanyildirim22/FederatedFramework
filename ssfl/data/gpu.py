@@ -157,6 +157,54 @@ class GPUAugment:
     def test_view(self, x: torch.Tensor) -> torch.Tensor:
         return self.normalize(x)
 
+    # ------------------------------------------------ precomputed bank
+    def strong_photometric(self, x: torch.Tensor) -> torch.Tensor:
+        """uint8 -> uint8: the expensive, image-level part of the strong view (strong stain
+        jitter + RandAugment), without flip / crop / rotation. Stored by :class:`StrongBank`."""
+        x = hed_jitter(x, self.stain_strong)
+        return self.randaugment(x) if self.strong_aug == "randaugment" else x
+
+    def strong_from_bank(self, x: torch.Tensor) -> torch.Tensor:
+        """Strong view from a stored copy: fresh flip / crop (/ 90° rotation) + Cutout per step."""
+        x = self.normalize(self.weak(x))
+        return self.cutout(x) if self.use_cutout else x
+
+
+class StrongBank:
+    """``data.strong_bank = K``: K RandAugment copies of every unlabeled image, made once.
+
+    Building the strong view every step costs a few dozen small GPU kernels per batch
+    (RandAugment groups the samples by the op they drew), which makes small-batch runs wait
+    on Python. Here that part runs once before training, in large batches; each step takes
+    one of the K stored copies per sample at random and adds a fresh flip / crop (and Cutout),
+    which are cheap. The difference to on-the-fly augmentation: each image has K different
+    RandAugment results instead of a new one every time, and the crop comes after RandAugment
+    instead of before it. Memory: K x (unlabeled images) x C x H x W bytes on the device.
+    """
+
+    def __init__(self, data: "DeviceDataset", indices, aug: GPUAugment, copies: int,
+                 chunk: int = 4096):
+        dev = data.images.device
+        idx = torch.as_tensor(sorted(set(int(i) for i in indices)), dtype=torch.long, device=dev)
+        self.copies = int(copies)
+        self.pos = torch.full((len(data),), -1, dtype=torch.long, device=dev)   # image -> bank row
+        self.pos[idx] = torch.arange(len(idx), device=dev)
+        n, shape = len(idx), tuple(data.images.shape[1:])
+        self.bank = torch.empty((self.copies, n) + shape, dtype=torch.uint8, device=dev)
+        for k in range(self.copies):
+            for s in range(0, n, chunk):
+                self.bank[k, s:s + chunk] = aug.strong_photometric(data.images[idx[s:s + chunk]])
+
+    @property
+    def nbytes(self) -> int:
+        return self.bank.numel() * self.bank.element_size()
+
+    def sample(self, idx: torch.Tensor) -> torch.Tensor:
+        """uint8 (B, C, H, W): one random stored copy for each image index in ``idx``."""
+        rows = self.pos[idx]
+        k = torch.randint(self.copies, (len(idx),), device=idx.device)
+        return self.bank[k, rows]
+
 
 class DeviceDataset:
     """A RawDataset copied to the device once: uint8 images (N, C, H, W) + labels."""
@@ -181,8 +229,8 @@ class TensorBatches:
     pin_memory = False
 
     def __init__(self, data: DeviceDataset, indices, batch_size: int, shuffle: bool, kind: str,
-                 aug: GPUAugment):
-        self.data, self.aug, self.kind = data, aug, kind
+                 aug: GPUAugment, bank: Optional[StrongBank] = None):
+        self.data, self.aug, self.kind, self.bank = data, aug, kind, bank
         self.indices = torch.as_tensor(indices, dtype=torch.long, device=data.labels.device)
         n = len(self.indices)
         self.batch_size = min(batch_size, max(1, n))
@@ -204,7 +252,9 @@ class TensorBatches:
         if self.kind == "labeled":
             return self.aug.weak_view(x), y
         if self.kind == "unlabeled":
-            return self.aug.weak_view(x), self.aug.strong_view(x), y
+            strong = (self.aug.strong_from_bank(self.bank.sample(idx)) if self.bank is not None
+                      else self.aug.strong_view(x))
+            return self.aug.weak_view(x), strong, y
         if self.kind == "labeled_plain":          # data.labeled_aug: none
             return self.aug.test_view(x), y
         return self.aug.test_view(x), y

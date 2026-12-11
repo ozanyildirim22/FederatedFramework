@@ -32,6 +32,9 @@ class DataConfig:
     randaugment_n: int = 1              # RandAugment ops per image (ADD: N = 1)
     randaugment_m: int = 10             # RandAugment magnitude (ADD: 10)
     cutout: bool = False                # add Cutout (RandomErasing) to the strong view (not in the ADD)
+    strong_bank: int = 0                # augment_device gpu only: K > 0 precomputes K RandAugment copies of
+                                        # every unlabeled image before training (faster; each step picks one
+                                        # copy + fresh flip / crop); 0 = new RandAugment every step
     hflip: Optional[bool] = None        # random horizontal flip in weak/strong views; None = auto
                                         # (off for OrganAMNIST: left/right organ classes)
     split: str = "random"               # labeled/unlabeled split per client: random (ADD) | stratified
