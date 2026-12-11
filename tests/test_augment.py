@@ -128,7 +128,7 @@ def test_pathmnist_preset_uses_pathology_policy():
     assert cfg.data.aug_policy == "pathology"
     for preset in ("organamnist_fedlabel.yaml", "cifar10_fedlabel.yaml", "organamnist_fedlabel_test1.yaml",
                    "cifar10_fedlabel_test1.yaml"):
-        assert ExperimentConfig.from_yaml(f"configs/{preset}").data.aug_policy == "standard"
+        assert ExperimentConfig.from_yaml(f"configs/{preset}").data.aug_policy == "randaugment_only"
 
 
 @pytest.mark.parametrize("device", ["cpu", "gpu"])
@@ -139,7 +139,7 @@ def test_labeled_aug_none_gives_plain_labeled_batches(device):
 
     def first_batch(mode):
         torch.manual_seed(0)
-        dm = DataManager(DataConfig(dataset="synthetic", num_workers=0, labeled_aug=mode,
+        dm = DataManager(DataConfig(dataset="synthetic", num_workers=0, labeled_aug=mode, aug_policy="standard",
                                     augment_device=device), 4, seed=0)
         cd = dm.client_data(0)
         return [b for b in cd.labeled]

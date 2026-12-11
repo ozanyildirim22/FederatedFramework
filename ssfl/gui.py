@@ -36,7 +36,7 @@ import pandas as pd
 import yaml
 
 from .config import ExperimentConfig
-from .runinfo import code_version, default_params  # noqa: F401 - re-exported for plug-ins / tests
+from .runinfo import code_branch, code_version, default_params  # noqa: F401 - re-exported for plug-ins / tests
 from .registry import AGGREGATORS, DATASETS, MODELS, PARTITIONERS, STRATEGIES
 from .strategies.base import COMPILE_MODES, compile_mode
 
@@ -810,12 +810,13 @@ def _run_card(r: Dict[str, Any]) -> str:
     fast = d.augment_device == "gpu" or s.precision != "fp32"
     rows = [("Run", html.escape(r["name"])),
             ("Folder", html.escape(Path(r["out_dir"]).name) if r.get("out_dir") else "—"),
+            ("Code", f"branch {html.escape(code_branch())} · build {html.escape(code_version())}"),
             ("Data", f"{html.escape(d.dataset)} · {100 * d.labeled_ratio:g}% labeled · α {d.alpha:g}"),
             ("Clients", f"{sv.num_clients} · {sv.client_fraction:g} per round"),
             ("Model", f"{html.escape(cfg.model.name)} ({html.escape(cfg.model.norm)})"),
             ("Training", f"lr {s.lr:g} · batch {d.batch_size} · seed {cfg.seed}"
                          + (" · Fast GPU mode" if fast else "")
-                         + (f" · {html.escape(d.aug_policy)} augmentation" if d.aug_policy != "standard" else ""))]
+                         + (f" · {html.escape(d.aug_policy)} augmentation" if d.aug_policy != "randaugment_only" else ""))]
     if params:
         rows.append(("Params", params))
     done = len(hist)
@@ -1272,8 +1273,8 @@ def render_hero() -> str:
              f'<span class="chip">torch {html.escape(info["torch"])}</span>',
              f'<span class="chip">{len(STRATEGIES.names())} algorithms</span>',
              f'<span class="chip">{len(DATASETS.names())} datasets</span>',
-             f'<span class="chip" title="git commit of the running code">build {html.escape(code_version())}'
-             '</span>']
+             f'<span class="chip" title="git branch and commit of the running code">'
+             f'{html.escape(code_branch())} · build {html.escape(code_version())}</span>']
     logo = """<svg viewBox="0 0 32 32" class="logo" aria-hidden="true">
       <g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity=".45">
         <line x1="16" y1="16" x2="6" y2="7"/><line x1="16" y1="16" x2="26" y2="7"/>
@@ -1435,6 +1436,7 @@ def _run_meta(run_dir: Path) -> Dict[str, Any]:
             "planned_rounds": server.get("rounds"),
             "fast": data.get("augment_device") == "gpu" or strat.get("precision") in ("bf16", "fp16"),
             "started": (summ.get("started_at") or "")[:16] or _started_from_name(run_dir.name),
+            "branch": (summ.get("environment") or {}).get("branch") or "—",
             "summary": summ, "config": cfg}
 
 
@@ -1520,13 +1522,13 @@ def _pct(v) -> str:
 
 
 def leaderboard(runs: List[Dict[str, Any]]) -> pd.DataFrame:
-    cols = ["#", "run", "started", "dataset", "labels", "α", "clients", "algorithm", "best acc",
+    cols = ["#", "run", "started", "branch", "dataset", "labels", "α", "clients", "algorithm", "best acc",
             "final acc", "best F1", "rounds", "time", "s/round", "status"]
     if not runs:
         return pd.DataFrame(columns=cols)
     df = pd.DataFrame(runs).sort_values("best_acc", ascending=False, na_position="last", kind="mergesort")
     out = pd.DataFrame({
-        "run": df["base"], "started": df["started"], "dataset": df["dataset"],
+        "run": df["base"], "started": df["started"], "branch": df["branch"], "dataset": df["dataset"],
         "labels": df["labels"].map(lambda v: f"{100 * v:g}%" if v is not None and v == v else ""),
         "α": df["alpha"].map(lambda v: f"{v:g}" if v is not None and v == v else ""),
         "clients": [f"{n}×{c:g}" if n and c else (str(n) if n else "") for n, c in zip(df["clients"], df["fraction"])],
@@ -1662,6 +1664,7 @@ def render_run_details(meta: Dict[str, Any], run_dir: Path) -> str:
         ("Environment", _rows([("GPU", f"{env['gpu']} · {env.get('gpu_memory_gb', '?')} GB" if env.get("gpu")
                                    else env.get("device", "not recorded")),
                                   ("PyTorch", env.get("torch")), ("Python", env.get("python")),
+                                  ("branch", env.get("branch") or "not recorded"),
                                   ("SSFL build", env.get("code")), ("system", env.get("platform")),
                                   ("folder", str(run_dir))])),
     ]

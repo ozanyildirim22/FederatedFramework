@@ -182,7 +182,7 @@ Every run writes `runs/<name>_<timestamp>/` with:
 * `metrics.csv`: per round loss, mask rate, pseudo-label accuracy, test accuracy and time;
 * `summary.json`: status (`running` / `paused` / `finished` / `stopped` / `error`), start time, setup /
   training / total time, seconds per round, best accuracy and its round, final metrics, DataLoader
-  workers, precision, and the environment (GPU, PyTorch, Python, code commit). It is updated after
+  workers, precision, and the environment (GPU, PyTorch, Python, code commit and git branch; a run resumed on another branch records both, e.g. `main → gui-lab-notebook`). It is updated after
   every round, so stopped or interrupted runs keep their timing too;
 * `global_model.pt`: the final global model;
 * `checkpoint.pt` + `checkpoint.json`: only while a run is paused / unfinished (see *Pause and resume*).
@@ -214,15 +214,20 @@ every implementation choice the paper leaves open.
 | `pathmnist` | 9 | 89,996 / 7,180 (28×28 RGB, val split unused) | cross-silo: 10 clients, C = 1.0, 5% / 20% labels, ResNet-18 |
 
 All presets follow the ADD: Dirichlet α = 1.0 (the grid also runs 0.1), 1,000 rounds, evaluation every
-5 rounds, uniform random labeled/unlabeled split per client, weak view = flip + crop, strong view =
-weak + RandAugment (N = 1, M = 10). `data.cutout=true` adds Cutout, `data.split=stratified` keeps class
-proportions. Horizontal flips are **off for OrganAMNIST**: its classes include left and right
+5 rounds, uniform random labeled/unlabeled split per client. **Augmentation (default
+`data.aug_policy=randaugment_only`)** follows the FedLabel paper, which names only RandAugment (eq. 5):
+no flip and no crop; labeled images and the weak view are the plain images, the strong view is
+RandAugment (N = 1, M = 10) of the plain image. `data.aug_policy=standard` gives the earlier setup
+(weak view = flip + crop, strong view = weak + RandAugment, also used on labeled images), which
+gives much higher accuracy than the paper reports; runs saved before this option existed keep it
+when resumed. `data.cutout=true` adds Cutout, `data.split=stratified` keeps class
+proportions. With `standard`, horizontal flips are **off for OrganAMNIST**: its classes include left and right
 femur, kidney and lung, and a flipped left kidney would keep the label "left" (`data.hflip=true|false`
 overrides; the run summary records what was used). **PathMNIST uses `data.aug_policy=pathology`**:
 H&E tissue has no orientation and its test set comes from another clinical center, so both views add
 random 90° rotations, the weak view adds light H&E stain jitter and the strong view strong stain jitter
 (Tellez et al. 2019, HED-light 0.05 / HED-strong 0.2), and RandAugment leaves out Solarize, Posterize
-and Equalize. Every other preset uses `data.aug_policy=standard` (unchanged). Every evaluation reports Top-1 accuracy and macro-averaged precision, recall and F1
+and Equalize. Every other preset uses the default `randaugment_only`. Every evaluation reports Top-1 accuracy and macro-averaged precision, recall and F1
 (`test_precision`, `test_recall`, `test_f1`); the Results tab's thesis table also gives the relative
 ratio method / FedAvg (ADD Eq. 7).
 

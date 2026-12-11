@@ -22,6 +22,7 @@ from typing import Callable, Dict, List, Optional
 
 import numpy as np
 import torch
+import yaml
 
 from .client import Client
 from .config import ExperimentConfig
@@ -203,6 +204,12 @@ class Experiment:
             raise FileNotFoundError(f"{run_dir} is not a run folder (no config.yaml)")
         cfg = ExperimentConfig.from_yaml(run_dir / "config.yaml", overrides)
         cfg.output_dir = str(run_dir.parent)
+        # runs saved before data.aug_policy existed used flip + crop ("standard"), which is no
+        # longer the default: keep it, so a resumed run trains as it started
+        saved = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8")) or {}
+        if "aug_policy" not in (saved.get("data") or {}) and not any(
+                "aug_policy" in str(o) for o in (overrides or [])):
+            cfg.data.aug_policy = "standard"
         ckpt = run_dir / CHECKPOINT
         status = None
         try:
@@ -216,6 +223,11 @@ class Experiment:
                 f"{run_dir.name} has no {CHECKPOINT}: it stopped before its first checkpoint "
                 f"(every server.checkpoint_every rounds, or on pause), so it can only be started again")
         exp = cls(cfg, out_dir=run_dir, **kw)
+        try:
+            exp._prev_branch = json.loads((run_dir / "summary.json").read_text()).get(
+                "environment", {}).get("branch")
+        except (OSError, ValueError, AttributeError):
+            pass
         if ckpt.exists():
             exp.load_checkpoint(ckpt)
         return exp
@@ -382,6 +394,13 @@ class Experiment:
             self._started_at = self._t_start
         self.paused = False
         self._env = environment(self.device)
+        prev = getattr(self, "_prev_branch", None)      # resumed: branch of the earlier sessions
+        if prev and prev != self._env["branch"] and self._env["branch"] not in prev.split(" → "):
+            self.log(f"[ssfl] warning: this run started on branch {prev.split(' → ')[-1]}, "
+                     f"it continues on {self._env['branch']}")
+            self._env["branch"] = f"{prev} → {self._env['branch']}"
+        elif prev:
+            self._env["branch"] = prev
         try:
             return self._run()
         except BaseException as e:                     # stopped from the GUI, Ctrl+C, crash
@@ -392,6 +411,7 @@ class Experiment:
             raise
 
     def _run(self) -> List[Dict[str, float]]:
+        self.log(f"[ssfl] code {self._env.get('code')} on branch {self._env.get('branch')}")
         self.log(f"[ssfl] {self.data.summary()}")
         self.log(f"[ssfl] strategy={self.cfg.strategy.name} aggregator={self.cfg.server.aggregator} "
                  f"model={self.cfg.model.name} device={self.device} "

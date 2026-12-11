@@ -25,11 +25,11 @@ class DataConfig:
     strong_aug: str = "randaugment"     # randaugment | none
     labeled_aug: str = "weak"           # weak: flip + crop on labeled batches | none: no augmentation
                                         # (plain supervised training, e.g. to calibrate against a paper)
-    aug_policy: str = "standard"        # standard (flip + crop, RandAugment; FedLabel / FixMatch) |
+    aug_policy: str = "randaugment_only"  # randaugment_only (default; FedLabel paper eq. 5: no flip / crop,
+                                        # RandAugment on the strong view only) |
+                                        # standard (flip + crop, RandAugment; runs before 2026-12-11) |
                                         # pathology (H&E histology: 90° rotations, stain jitter, no
                                         # Solarize / Posterize / Equalize; see ssfl/data/augment.py)
-                                        # | randaugment_only (FedLabel paper eq. 5: no flip / crop,
-                                        # RandAugment on the strong view only)
     augment_device: str = "cpu"         # cpu (PIL, exact) | gpu (dataset on the GPU, batched augmentation)
     randaugment_n: int = 1              # RandAugment ops per image (ADD: N = 1)
     randaugment_m: int = 10             # RandAugment magnitude (ADD: 10)
