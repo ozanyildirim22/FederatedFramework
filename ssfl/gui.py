@@ -49,6 +49,9 @@ GRID_DIR = CONFIG_DIR / "grids"
 ALGO_INFO: Dict[str, Tuple[str, str, str, str]] = {
     "fedavg": ("FedAvg", "Baseline · AISTATS 2017",
                "Trains on labeled data only; the server averages updates weighted by data size.", "baseline"),
+    "fedavg_flute": ("FedAvg (FLUTE)", "Baseline · Microsoft FLUTE 2022",
+                     "FedAvg as in Microsoft's FLUTE code: one pass over the labeled data per round (Local steps "
+                     "is not used); the server weights clients by the labeled samples they trained on.", "baseline"),
     "fedprox": ("FedProx", "Baseline · MLSys 2020",
                 "FedAvg plus a proximal term μ that keeps local models close to the global model.", "baseline"),
     "fedmatch": ("FedMatch", "SSFL · ICLR 2021",
@@ -74,8 +77,8 @@ ALGO_INFO: Dict[str, Tuple[str, str, str, str]] = {
     "supervised": ("Supervised", "Baseline",
                    "Same as FedAvg on labeled data; with 100% labels it is the upper bound.", "baseline"),
 }
-ALGO_ORDER = ["fedavg", "fedprox", "fedmatch", "fedtrinet", "fedlabel", "fedlabel_flute", "fixmatch", "uda", "pseudolabel",
-              "supervised"]
+ALGO_ORDER = ["fedavg", "fedavg_flute", "fedprox", "fedmatch", "fedtrinet", "fedlabel", "fedlabel_flute", "fixmatch",
+              "uda", "pseudolabel", "supervised"]
 
 #: preset file -> (icon, title, subtitle)
 PRESET_INFO = {
@@ -101,6 +104,7 @@ PARAM_HELP: Dict[str, Tuple[str, Optional[List[str]]]] = {
     "threshold": ("UDA confidence mask: keep if top probability > threshold", None),
     "lambda_kl": ("Weight of the global–local consistency (KL) loss", None),
     "l2_lambda": ("Weight of the penalty that keeps the semi-supervised model near the global model", None),
+    "desired_max_samples": ("Stop the local pass after this many labeled samples; empty = use all of them", None),
     "burn_in": ("First rounds that train on labeled data only", None),
     "accumulate_grad": ("Keep adding up the gradients over the unlabeled steps, as FLUTE does; off = normal SGD", None),
     "lambda0": ("λ₀: scale of the global–local consistency weight", None),

@@ -238,3 +238,63 @@ def test_flute_preset_and_grid():
 def test_paper_fedlabel_is_unchanged():
     s = STRATEGIES.build("fedlabel", StrategyConfig(), 10)
     assert type(s).__name__ == "FedLabel" and s.beta == 0.5 and s.unsup_reduction == "batch"
+
+
+# ------------------------------------------------------------------ fedavg_flute
+def _avg_cfg(tmp_path, **over):
+    return cfg_for(tmp_path, **{"strategy.name": "fedavg_flute", "strategy.params": {}, **over})
+
+
+@pytest.mark.parametrize("device", ["cpu", "gpu"])
+@pytest.mark.parametrize("limit", [None, 10])
+def test_fedavg_flute_one_pass_weighted_by_samples_used(tmp_path, device, limit):
+    """Same round as FLUTE's run_train_epoch (local pass) + FedAvg.combine_payloads (server)."""
+    exp = Experiment(_avg_cfg(tmp_path, **{"strategy.params.desired_max_samples": limit, "strategy.local_steps": 99,
+                                           "strategy.momentum": 0.9, "data.augment_device": device}), verbose=False)
+    s, orig, clients = exp.strategy, exp.strategy.optimize, []
+    w0 = copy.deepcopy(exp.server.global_state)
+
+    def spy(m, steps, lab_it, unl_it, loss_fn=None, sums=None):
+        batches = list(lab_it)                                       # what a full pass gives
+        assert unl_it is None
+        ref = copy.deepcopy(m).train()
+        opt = torch.optim.SGD(ref.parameters(), lr=0.01, momentum=0.9)
+        used = 0
+        for x, y in batches:                                         # FLUTE's loop
+            if limit is not None and used >= limit:
+                break
+            opt.zero_grad()
+            F.cross_entropy(ref(x), y.long().view(-1)).backward()
+            opt.step()
+            used += len(x)
+        clients.append((ref.state_dict(), used, sum(len(x) for x, _ in batches)))
+        return orig(m, steps, iter(batches), unl_it, loss_fn, sums)
+    s.optimize = spy
+    rec = exp.run_round(1)
+    sizes = [c.data.num_labeled for c in exp.server.clients]
+    assert len(clients) == 3 and all(n in sizes for _, _, n in clients)      # last small batch included
+    assert any(n % 8 for _, _, n in clients)
+    used = torch.tensor([float(u) for _, u, _ in clients])
+    assert rec["train_used_samples"] == pytest.approx(float(used.mean()))
+    for k, v in exp.server.global_state.items():
+        if v.is_floating_point():
+            pseudo = sum(n * (w0[k] - st[k]) for n, (st, _, _) in zip(used, clients)) / used.sum()
+            assert torch.allclose(v, w0[k] - pseudo, atol=1e-5), k
+
+
+def test_fedavg_flute_client_without_labels_has_no_weight(tmp_path):
+    exp = Experiment(_avg_cfg(tmp_path, **{"server.client_fraction": 1.0}), verbose=False)
+    exp.server.clients[0].data.labeled = None
+    seen, orig = [], exp.server.aggregate
+    exp.server.aggregate = lambda ups: (seen.extend(ups), orig(ups))
+    exp.run_round(1)
+    assert seen[0].num_samples == 0 and all(float(d.abs().sum()) == 0 for d in seen[0].delta.values())
+    assert all(u.num_samples == u.num_labeled > 0 for u in seen[1:])
+
+
+def test_fedavg_flute_options(tmp_path):
+    from ssfl import gui
+    assert "fedavg_flute" in gui.ALGO_ORDER and "fedavg_flute" in gui.ALGO_INFO
+    with pytest.raises(ValueError, match="desired_max_samples"):
+        STRATEGIES.build("fedavg_flute", StrategyConfig(), 3, desired_max_samples=0)
+    assert "test_acc" in Experiment(_avg_cfg(tmp_path), verbose=False).run()[-1]

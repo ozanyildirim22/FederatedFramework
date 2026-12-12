@@ -18,6 +18,7 @@ ssfl/
 │   ├── base.py          #   Training Protocol Interface (epochs, backprop, FedProx term)
 │   ├── algorithms.py    #   Pseudo-Labeling Engines: supervised, pseudolabel, fixmatch, fedlabel
 │   ├── baselines.py     #   fedavg, fedprox (labeled-only FL baselines)
+│   ├── fedavg_flute.py  #   fedavg_flute (Microsoft FLUTE's FedAvg)
 │   ├── fedmatch.py      #   FedMatch (inter-client consistency + sigma/psi decomposition)
 │   └── fedtrinet.py     #   FedTriNet (local / global / combined models + dynamic threshold)
 ├── losses.py            #   Composite Loss Calculator (CE + masked CE + KL consistency)
@@ -197,6 +198,7 @@ buttons and **Load these settings into Experiment**.
 | Client strategy (`strategy.name`) | Description |
 |---|---|
 | `fedavg` | FedAvg (McMahan et al., 2017) on each client's labeled data. With `data.labeled_ratio=1.0` → fully supervised upper bound. (`supervised` is the same algorithm.) |
+| `fedavg_flute` | FedAvg as in [Microsoft FLUTE](https://github.com/microsoft/msrflute). Differs from `fedavg`: local training is one pass over the client's labeled data, last smaller batch included (`strategy.local_steps` is not used; `desired_max_samples` can stop it earlier); clients are weighted by the labeled samples they trained on, not by their dataset size; momentum is classical, not Nesterov. FLUTE does not send BatchNorm statistics, here they are averaged. |
 | `fedprox` | FedProx (Li et al., 2020): FedAvg + proximal term `mu/2·‖w − W_t‖²` (`mu`, default 0.01). |
 | `fedmatch` | FedMatch (Jeong et al., ICLR 2021): weights `sigma + psi`; `sigma` learns from labeled data, `psi` from unlabeled data. Pseudo-labels come from a vote of the local model and `num_helpers` helper models chosen by the server (nearest neighbours of a model embedding), enforced on the strong view, + inter-client KL consistency and L1/L2 terms on `psi`. Params: `tau`, `lambda_s`, `lambda_iccs`, `lambda_l1`, `lambda_l2`, `num_helpers`, `helper_every`, `decompose`. |
 | `fedtrinet` | FedTriNet (Che et al., 2021): `pretrain_rounds` of FedAvg on labeled data, then three players — the client's previous local model, the global model and a combined model (global shallow layers + local deep layers) — average their softmax outputs to give pseudo-labels. These are kept above a dynamic threshold `theta(t)`: clients upload `max p_G`, the server averages it, and the threshold decays with the paper's schedule (`alpha`=0.93). Params: `pretrain_rounds`, `alpha`, `lambda_u`, `finetune_steps`, `global_layers`, `unsup_view`. |
