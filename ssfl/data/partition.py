@@ -54,6 +54,58 @@ def dirichlet_partition(labels: np.ndarray, num_clients: int, rng: np.random.Gen
         f"after {max_retries} tries; increase alpha or reduce num_clients.")
 
 
+def _hsu_partition(labels: np.ndarray, num_clients: int, rng: np.random.Generator,
+                   concentration: np.ndarray) -> List[np.ndarray]:
+    """Client-wise Dirichlet split of Hsu et al. (2019), "Measuring the effects of
+    non-identical data distribution for federated visual classification" (cited by the
+    FedLabel paper for its partitioning): every client gets the same number of samples
+    (the first ``n % num_clients`` clients one more) and its own class distribution
+    ``q_k ~ Dir(concentration)``. Samples are drawn class by class from ``q_k`` without
+    replacement; when a class runs out, ``q_k`` is renormalised over the classes left."""
+    labels = np.asarray(labels)
+    classes = np.unique(labels)
+    pools = [list(rng.permutation(np.where(labels == c)[0])) for c in classes]
+    n = len(labels)
+    sizes = [n // num_clients + (1 if k < n % num_clients else 0) for k in range(num_clients)]
+    parts: List[np.ndarray] = []
+    for size in sizes:
+        q = rng.dirichlet(concentration)
+        left = np.array([len(p) for p in pools], dtype=float)
+        bucket: list = []
+        while len(bucket) < size:
+            q = q * (left > 0)
+            if q.sum() <= 0:                       # the client's classes ran out: use the rest
+                q = left.copy()
+            q = q / q.sum()
+            want = rng.multinomial(size - len(bucket), q)
+            for ci in np.nonzero(want)[0]:
+                take = int(min(want[ci], left[ci]))
+                bucket.extend(pools[ci][:take])
+                del pools[ci][:take]
+                left[ci] -= take
+        parts.append(np.sort(np.array(bucket, dtype=np.int64)))
+    return parts
+
+
+@PARTITIONERS.register("dirichlet_hsu")
+def dirichlet_hsu_partition(labels: np.ndarray, num_clients: int, rng: np.random.Generator,
+                            alpha: float = 0.5, **_) -> List[np.ndarray]:
+    """Hsu et al. split, equal client sizes, ``q_k ~ Dir(alpha * 1)``: the same concentration
+    per class as ``dirichlet`` (the most common reading of "Dir(alpha)"), so the class skew
+    per client is similar to ``dirichlet`` but no client is much larger than another."""
+    return _hsu_partition(labels, num_clients, rng, np.full(len(np.unique(labels)), float(alpha)))
+
+
+@PARTITIONERS.register("dirichlet_hsu_prior")
+def dirichlet_hsu_prior_partition(labels: np.ndarray, num_clients: int, rng: np.random.Generator,
+                                  alpha: float = 0.5, **_) -> List[np.ndarray]:
+    """Hsu et al.'s formula taken literally, ``q_k ~ Dir(alpha * p)`` with ``p`` the class
+    frequencies of the dataset: the concentration per class is ``alpha * p_c`` (``alpha / 10``
+    for 10 balanced classes), i.e. much more skewed than ``dirichlet`` at the same alpha."""
+    _, counts = np.unique(labels, return_counts=True)
+    return _hsu_partition(labels, num_clients, rng, float(alpha) * counts / counts.sum())
+
+
 def split_labeled_unlabeled(indices: np.ndarray, labels: np.ndarray, labeled_ratio: float,
                             rng: np.random.Generator, mode: str = "stratified"):
     """Per-client split into labeled / unlabeled index sets.
