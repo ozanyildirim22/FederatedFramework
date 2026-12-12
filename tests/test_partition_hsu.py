@@ -66,3 +66,37 @@ def test_experiment_runs_with_hsu_partition(tmp_path, name):
     sizes = [len(p) for p in exp.data.partitions]
     assert max(sizes) - min(sizes) <= 1
     exp.run()
+
+
+@pytest.mark.parametrize("prior", [False, True])
+@pytest.mark.parametrize("num_clients,counts", [
+    (100, np.full(10, 5000)),                                                       # CIFAR-like
+    (10, np.array([1950, 1390, 1360, 1170, 3560, 3920, 6160, 3820, 3600, 3560, 1060])),  # Organ-like
+], ids=["cifar", "organ"])
+@pytest.mark.parametrize("alpha", [0.1, 1.0])
+def test_hsu_assignment_has_no_order_bias(prior, num_clients, counts, alpha):
+    """Balanced assignment: the deviation of a client's classes from its own Dirichlet draw
+    must not grow with its position. Filling clients one after another gave the last 10 % of
+    the clients a deviation of ~1.3-1.9 (L1) against ~0.05-0.2 for the first 10 %."""
+    from ssfl.data.partition import _hsu_counts
+    conc = alpha * counts / counts.sum() if prior else np.full(len(counts), alpha)
+    first, last = [], []
+    for seed in range(5):
+        rng = np.random.default_rng(seed)
+        q = rng.dirichlet(conc, size=num_clients)
+        sizes = np.full(num_clients, counts.sum() // num_clients)
+        sizes[: counts.sum() % num_clients] += 1
+        a = _hsu_counts(counts, sizes, q, rng)
+        assert (a.sum(1) == sizes).all() and (a.sum(0) == counts).all() and (a >= 0).all()
+        l1 = np.abs(a / sizes[:, None] - q).sum(1)
+        d = max(1, num_clients // 10)
+        first.append(l1[:d].mean())
+        last.append(l1[-d:].mean())
+    assert np.mean(last) < 1.5 * np.mean(first) + 0.1, (np.mean(first), np.mean(last))
+
+
+def test_hsu_extra_samples_go_to_random_clients():
+    labels = np.repeat(np.arange(10), 503)                       # 5030 = 10 * 503 -> 100 clients: 30 get 51
+    parts = PARTITIONERS.get("dirichlet_hsu")(labels, 100, np.random.default_rng(3), alpha=1.0)
+    big = [k for k, p in enumerate(parts) if len(p) == 51]
+    assert len(big) == 30 and big != list(range(30))

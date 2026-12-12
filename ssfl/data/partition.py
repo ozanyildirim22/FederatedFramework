@@ -54,37 +54,59 @@ def dirichlet_partition(labels: np.ndarray, num_clients: int, rng: np.random.Gen
         f"after {max_retries} tries; increase alpha or reduce num_clients.")
 
 
+def _hsu_counts(class_counts: np.ndarray, sizes: np.ndarray, q: np.ndarray,
+                rng: np.random.Generator) -> np.ndarray:
+    """Balanced assignment: how many samples of each class every client gets.
+
+    ``q`` (clients x classes) holds each client's class distribution, ``sizes`` its number of
+    samples. Clients take turns, one sample each per pass in a new random order, every sample
+    drawn from the client's ``q`` restricted to the classes still available (a client whose
+    classes are all used up takes from what is left, in proportion). Filling the clients one
+    after another instead would let the first clients follow their ``q`` and hand the leftovers
+    of the exhausted classes to the last ones (order bias); taking turns spreads the shortage
+    over all clients. Returns the clients x classes count matrix (row sums = ``sizes``,
+    column sums = ``class_counts``)."""
+    left = np.asarray(class_counts, dtype=np.int64).copy()
+    need = np.asarray(sizes, dtype=np.int64).copy()
+    counts = np.zeros((len(need), len(left)), dtype=np.int64)
+    active = np.nonzero(need)[0]
+    while len(active):
+        for k in rng.permutation(active):
+            p = q[k] * (left > 0)
+            if p.sum() <= 0:                       # the client's classes ran out: use the rest
+                p = left.astype(float)
+            cum = np.cumsum(p)
+            c = min(int(np.searchsorted(cum, rng.random() * cum[-1], side="right")), len(left) - 1)
+            while left[c] == 0:                    # float edge case: step to an available class
+                c = (c + 1) % len(left)
+            counts[k, c] += 1
+            left[c] -= 1
+            need[k] -= 1
+        active = np.nonzero(need)[0]
+    return counts
+
+
 def _hsu_partition(labels: np.ndarray, num_clients: int, rng: np.random.Generator,
                    concentration: np.ndarray) -> List[np.ndarray]:
     """Client-wise Dirichlet split of Hsu et al. (2019), "Measuring the effects of
     non-identical data distribution for federated visual classification" (cited by the
     FedLabel paper for its partitioning): every client gets the same number of samples
-    (the first ``n % num_clients`` clients one more) and its own class distribution
-    ``q_k ~ Dir(concentration)``. Samples are drawn class by class from ``q_k`` without
-    replacement; when a class runs out, ``q_k`` is renormalised over the classes left."""
+    (``n % num_clients`` randomly chosen clients one more) and its own class distribution
+    ``q_k ~ Dir(concentration)``; the samples are handed out by :func:`_hsu_counts`
+    (balanced assignment, no order bias) and drawn at random within each class."""
     labels = np.asarray(labels)
     classes = np.unique(labels)
-    pools = [list(rng.permutation(np.where(labels == c)[0])) for c in classes]
     n = len(labels)
-    sizes = [n // num_clients + (1 if k < n % num_clients else 0) for k in range(num_clients)]
-    parts: List[np.ndarray] = []
-    for size in sizes:
-        q = rng.dirichlet(concentration)
-        left = np.array([len(p) for p in pools], dtype=float)
-        bucket: list = []
-        while len(bucket) < size:
-            q = q * (left > 0)
-            if q.sum() <= 0:                       # the client's classes ran out: use the rest
-                q = left.copy()
-            q = q / q.sum()
-            want = rng.multinomial(size - len(bucket), q)
-            for ci in np.nonzero(want)[0]:
-                take = int(min(want[ci], left[ci]))
-                bucket.extend(pools[ci][:take])
-                del pools[ci][:take]
-                left[ci] -= take
-        parts.append(np.sort(np.array(bucket, dtype=np.int64)))
-    return parts
+    sizes = np.full(num_clients, n // num_clients, dtype=np.int64)
+    sizes[rng.permutation(num_clients)[: n % num_clients]] += 1
+    q = rng.dirichlet(concentration, size=num_clients)
+    pools = [rng.permutation(np.where(labels == c)[0]) for c in classes]
+    counts = _hsu_counts(np.array([len(p) for p in pools]), sizes, q, rng)
+    parts: List[list] = [[] for _ in range(num_clients)]
+    for ci, pool in enumerate(pools):
+        for k, chunk in enumerate(np.split(pool, np.cumsum(counts[:, ci])[:-1])):
+            parts[k].extend(chunk.tolist())
+    return [np.sort(np.array(p, dtype=np.int64)) for p in parts]
 
 
 @PARTITIONERS.register("dirichlet_hsu")
