@@ -504,11 +504,13 @@ def test_thesis_grid_follows_add():
 
 
 # ------------------------------------------------------------- FedLabel paper alignment
-def test_fedlabel_aggregation_weight_is_samples_used(tmp_path):
+@pytest.mark.parametrize("augment_device", ["cpu", "gpu"])
+def test_fedlabel_aggregation_weight_is_samples_used(tmp_path, augment_device):
     """test1 client: r_k = size of the labeled set + unlabeled samples past the threshold."""
     from ssfl.client import ClientUpdate
-    exp = Experiment(cfg_for(tmp_path, **{"strategy.name": "fedlabel", "strategy.params":
-                                          {"beta": 0.0, "sup_steps": 2, "unsup_steps": 3}}), verbose=False)
+    exp = Experiment(cfg_for(tmp_path, **{"strategy.name": "fedlabel", "data.augment_device": augment_device,
+                                          "strategy.params": {"beta": 0.0, "sup_steps": 2, "unsup_steps": 3}}),
+                     verbose=False)
     client = exp.clients[0]
     upd: ClientUpdate = client.fit(exp.model, exp.server.broadcast(), exp.strategy, torch.device("cpu"))
     assert upd.metrics["used_samples"] == upd.num_samples

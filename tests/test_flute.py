@@ -150,6 +150,15 @@ def test_burn_in_trains_on_labeled_data_only(tmp_path):
     assert exp.strategy._sum_l == {} and exp.strategy.local_model is None      # nothing kept between rounds
 
 
+@pytest.mark.parametrize("device", ["cpu", "gpu"])
+def test_used_samples_counts_samples_not_batches(tmp_path, device):
+    exp = Experiment(cfg_for(tmp_path, **{"strategy.params.beta": 1.0, "server.client_fraction": 1.0,
+                                          "data.augment_device": device}), verbose=False)
+    rec = exp.run_round(1)                                           # beta = 1: no pseudo-label is kept
+    labeled = [c.data.num_labeled for c in exp.clients]
+    assert rec["train_used_samples"] == pytest.approx(sum(labeled) / len(labeled))
+
+
 def test_no_confident_sample_keeps_the_global_model(tmp_path):
     """beta = 1 keeps nothing: the round is half of the supervised update."""
     hist = Experiment(cfg_for(tmp_path, **{"strategy.params.beta": 1.0}), verbose=False).run()

@@ -260,7 +260,7 @@ class TensorBatches:
         self.batch_size = min(batch_size, max(1, n))
         self.shuffle = shuffle
         self.drop_last = shuffle and n > batch_size
-        self.dataset = self                       # len(loader.dataset) works like a DataLoader
+        self.dataset = self                       # NB: len(loader.dataset) = batches, not samples; use ClientData.num_labeled
 
     def __len__(self) -> int:
         n = len(self.indices)

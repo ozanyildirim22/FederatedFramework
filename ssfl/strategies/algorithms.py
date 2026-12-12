@@ -399,7 +399,7 @@ class FedLabel(Strategy):
 
         # r_k = labeled samples of the client + unlabeled samples that passed the threshold
         used_u = float(sums.pop("_used_unlabeled", 0.0))
-        used_l = float(len(lab.dataset)) if lab is not None else 0.0
+        used_l = float(client.data.num_labeled)
         if self.weight_by_used:
             self.aggregation_weight = max(1.0, used_l + used_u)
         metrics = self.summarize(sums, {"loss_sup": tau, "loss_prox": tau + tau_u, "": tau_u})

@@ -195,7 +195,7 @@ class FedLabelFlute(Strategy):
         self.global_model, self.local_model, self._global_params = None, None, None
 
         metrics = self.summarize(sums, {"loss_sup": tau, "loss_prox": tau + tau_u, "": tau_u})
-        metrics["used_samples"] = (float(len(lab.dataset)) if lab is not None else 0.0) + used_u
+        metrics["used_samples"] = float(client.data.num_labeled) + used_u
         metrics["loss"] = (metrics.get("loss_sup", 0.0) + self.lambda_u * metrics.get("loss_unsup", 0.0)
                            + self.lambda_kl * metrics.get("loss_kl", 0.0)
                            + self.l2_lambda * metrics.get("loss_l2", 0.0))
