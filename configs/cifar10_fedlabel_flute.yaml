@@ -4,7 +4,7 @@
 # here they are used for CIFAR-10 / ResNet-34 (the paper's model), so this is a best guess.
 #
 # Same as FLUTE: everything marked "FLUTE" below.
-# Not the same: CIFAR-10 instead of CIFAR-100, our 80/5/15 split (FLUTE: the official test set),
+# Not the same: CIFAR-10 instead of CIFAR-100, the Hsu et al. client split (equal client sizes), our 80/5/15 split (FLUTE: the official test set),
 # 1,000 rounds (FLUTE: 2,000), reflect instead of black padding in the random crop, and
 # torchvision's RandAugment (FLUTE uses another list of operations, and crops after it).
 name: cifar10_fedlabel_flute
@@ -13,7 +13,7 @@ device: auto
 data:
   dataset: cifar10
   root: ./data
-  partitioner: dirichlet
+  partitioner: dirichlet_hsu  # Hsu et al.: every client gets the same number of images (FLUTE: unequal sizes)
   alpha: 0.1                  # FLUTE
   labeled_ratio: 0.2          # FLUTE
   batch_size: 64              # FLUTE (our other presets: 20)

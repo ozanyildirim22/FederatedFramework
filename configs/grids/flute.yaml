@@ -7,6 +7,9 @@
 #   FedAvg   20 % labels   28.83    40.11
 #   FedAvg  100 % labels   44.67    57.17
 #
+# Clients are split with dirichlet_hsu (equal client sizes), from the preset; the tag keeps these runs
+# apart from earlier ones named *_flute, which used the older `dirichlet` split.
+#
 # Also compare the curve shape: the paper's curves are nearly flat from round ~200 on.
 #
 #   python -m ssfl --grid configs/grids/flute.yaml --dry-run
@@ -24,7 +27,7 @@ algorithms:
   fedavg: {}
 
 experiments:
-  - {config: configs/cifar10_fedlabel_flute.yaml, tag: flute, algorithms: [fedlabel_flute],
+  - {config: configs/cifar10_fedlabel_flute.yaml, tag: flute_hsu, algorithms: [fedlabel_flute],
      labeled_ratio: [0.2], alpha: [0.1, 1.0]}
-  - {config: configs/cifar10_fedlabel_flute.yaml, tag: flute, algorithms: [fedavg],
+  - {config: configs/cifar10_fedlabel_flute.yaml, tag: flute_hsu, algorithms: [fedavg],
      labeled_ratio: [0.2, 1.0], alpha: [0.1, 1.0]}

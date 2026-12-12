@@ -231,6 +231,8 @@ def test_flute_preset_and_grid():
         assert c.data.freeze_aug and c.data.augment_device == "gpu" and c.strategy.local_steps == 30
         assert c.model.params == {"zero_init_residual": False}
     assert runs[0][1].strategy.params == cfg.strategy.params
+    assert {c.data.partitioner for _, c in runs} == {cfg.data.partitioner} == {"dirichlet_hsu"}
+    assert all(n.endswith("_flute_hsu") for n, _ in runs)           # not mixed up with the old split
 
 
 def test_paper_fedlabel_is_unchanged():
