@@ -80,7 +80,7 @@ class _CifarResNet(nn.Module):
     default_stem = "cifar"
 
     def __init__(self, num_classes: int, in_channels: int = 3, norm: str = "gn", width: int = 64,
-                 stem: str = None):
+                 stem: str = None, zero_init_residual: bool = True):
         super().__init__()
         stem = stem or self.default_stem
         if stem == "cifar":
@@ -104,7 +104,8 @@ class _CifarResNet(nn.Module):
         self.fc = nn.Linear(cin, num_classes)
         # Zero-init the last norm of every residual branch (Goyal et al., 2017):
         # each block starts as identity -> much more stable early training.
-        for m in self.modules():
+        # ``model.params.zero_init_residual: false`` keeps PyTorch's own init (Microsoft FLUTE).
+        for m in self.modules() if zero_init_residual else ():
             if isinstance(m, BasicBlock) and getattr(m.n2, "weight", None) is not None:
                 nn.init.zeros_(m.n2.weight)
 
