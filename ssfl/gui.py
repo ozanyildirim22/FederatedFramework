@@ -1004,6 +1004,24 @@ def render_kpis(snap) -> str:
     return "".join(out)
 
 
+#: Window (in rounds) of the "mean of the last rounds" metric. At low α the test accuracy of
+#: one evaluation swings by ±5-10 points, so a single final / best value is noisy; the mean
+#: over the last 100 rounds is the steadier number to compare runs with.
+TAIL_ROUNDS = 100
+
+
+def tail_stats(rounds, accs, window: int = TAIL_ROUNDS):
+    """Mean and standard deviation (fractions) of the test accuracies evaluated in the last
+    ``window`` rounds (round > last round - window), with the first round of the window and the
+    number of evaluations. ``(None, None, None, 0)`` without evaluations."""
+    pts = [(int(r), float(a)) for r, a in zip(rounds, accs) if a is not None and a == a]
+    if not pts:
+        return None, None, None, 0
+    last = max(r for r, _ in pts)
+    tail = [a for r, a in pts if r > last - window]
+    return float(np.mean(tail)), float(np.std(tail)), min(r for r, _ in pts if r > last - window), len(tail)
+
+
 def _kpi_row(run: Optional[Dict[str, Any]]) -> str:
     hist = run["history"] if run else []
     last_eval = next((r for r in reversed(hist) if "test_acc" in r), None)
@@ -1014,13 +1032,19 @@ def _kpi_row(run: Optional[Dict[str, Any]]) -> str:
     if best is not None:
         br = next((int(r["round"]) for r in hist if r.get("test_acc") == best), None)
         best_round = f"at round {br}" if br else ""
+    evals = [r for r in hist if "test_acc" in r]
+    t_mean, t_std, t_from, t_n = tail_stats([r["round"] for r in evals], [r["test_acc"] for r in evals])
+    tail_sub = (f"± {100 * t_std:.1f} · rounds {t_from}–{int(evals[-1]['round'])} ({t_n} evals)"
+                if t_mean is not None else "waiting for evaluation")
+    pl = last.get("train_pl_acc")
     cards = [
         _kpi("Test accuracy", pct(last_eval["test_acc"] if last_eval else None),
              f"round {int(last_eval['round'])}" if last_eval else "waiting for evaluation", "a1"),
-        _kpi("Best accuracy", pct(best), best_round, "a2"),
-        _kpi("Pseudo-label mask", pct(last.get("train_mask_rate")),
-             "share of unlabeled samples used", "a3"),
-        _kpi("Pseudo-label accuracy", pct(last.get("train_pl_acc")), "vs hidden true labels", "a4"),
+        _kpi(f"Mean, last {TAIL_ROUNDS} rounds", pct(t_mean), tail_sub, "a2"),
+        _kpi("Best accuracy", pct(best), best_round, "a3"),
+        _kpi("Pseudo-labels used", pct(last.get("train_mask_rate")),
+             f"{100 * pl:.1f}% correct (vs hidden labels)" if pl is not None and pl == pl
+             else "share of unlabeled samples", "a4"),
         _kpi("Train loss", f"{last['train_loss']:.3f}" if "train_loss" in last else "—",
              f"{last.get('time_s', 0):.1f}s / round" if last else "", "a5"),
     ]
@@ -1499,6 +1523,8 @@ def load_run(run_dir: Path) -> Optional[Dict[str, Any]]:
     acc = df["test_acc"].dropna() if "test_acc" in df else pd.Series(dtype=float)
     meta["best_acc"] = float(acc.max()) if len(acc) else None
     meta["final_acc"] = float(acc.iloc[-1]) if len(acc) else None
+    meta["tail_acc"], meta["tail_std"], meta["tail_from"], meta["tail_n"] = tail_stats(
+        df.loc[acc.index, "round"], acc) if len(acc) else (None, None, None, 0)
     f1 = df["test_f1"].dropna() if "test_f1" in df else pd.Series(dtype=float)
     meta["best_f1"] = float(f1.max()) if len(f1) else None
     # model selection on the validation set: test accuracy at the best validation round
@@ -1527,7 +1553,7 @@ def _pct(v) -> str:
 
 def leaderboard(runs: List[Dict[str, Any]]) -> pd.DataFrame:
     cols = ["#", "run", "started", "branch", "dataset", "labels", "α", "clients", "algorithm", "best acc",
-            "final acc", "best F1", "rounds", "time", "s/round", "status"]
+            "final acc", f"mean last {TAIL_ROUNDS}", "best F1", "rounds", "time", "s/round", "status"]
     if not runs:
         return pd.DataFrame(columns=cols)
     df = pd.DataFrame(runs).sort_values("best_acc", ascending=False, na_position="last", kind="mergesort")
@@ -1538,6 +1564,9 @@ def leaderboard(runs: List[Dict[str, Any]]) -> pd.DataFrame:
         "clients": [f"{n}×{c:g}" if n and c else (str(n) if n else "") for n, c in zip(df["clients"], df["fraction"])],
         "algorithm": df["variant"] + df["fast"].map(lambda f: " (fast)" if f else ""),
         "best acc": df["best_acc"].map(_pct), "final acc": df["final_acc"].map(_pct),
+        f"mean last {TAIL_ROUNDS}": [f"{_pct(m)} ± {100 * s:.2f}" if m is not None and m == m else "—"
+                                     for m, s in zip(df.get("tail_acc", [None] * len(df)),
+                                                     df.get("tail_std", [None] * len(df)))],
         "best F1": df["best_f1"].map(_pct) if "best_f1" in df else "—",
         "rounds": [f"{r}/{p}" if p else str(r) for r, p in zip(df["rounds"], df["planned_rounds"])],
         "time": df["time_s"].map(lambda v: _fmt_secs(v) if v is not None and v == v else "—"),
@@ -1611,10 +1640,13 @@ def render_run_details(meta: Dict[str, Any], run_dir: Path) -> str:
                    f"at round {best_round}" if best_round else "", "a1")
             + _kpi("Final accuracy", f"{_pct(meta['final_acc'])}<span>%</span>",
                    f"round {meta['rounds']} of {meta['planned_rounds']}", "a2")
+            + _kpi(f"Mean, last {TAIL_ROUNDS} rounds",
+                   f"{_pct(meta.get('tail_acc'))}<span>%</span>",
+                   f"± {100 * meta['tail_std']:.2f} · rounds {meta['tail_from']}–{meta['rounds']} "
+                   f"({meta['tail_n']} evals)" if meta.get("tail_acc") is not None else "", "a3")
             + _kpi("Total time", _fmt_secs(meta["time_s"]) if meta["time_s"] else "—",
-                   f"setup {_fmt_secs(summ['setup_s'])}" if summ.get("setup_s") is not None else "", "a3")
-            + _kpi("Per round", f"{meta['round_s']:.1f}<span>s</span>" if meta["round_s"] else "—",
-                   "training + evaluation", "a4")
+                   (f"{meta['round_s']:.1f} s / round" if meta["round_s"] else "")
+                   + (f" · setup {_fmt_secs(summ['setup_s'])}" if summ.get("setup_s") is not None else ""), "a4")
             + _kpi("Pseudo-labels", f"{_pct(meta['mask'])}<span>%</span>" if meta["mask"] is not None else "—",
                    f"used · {_pct(meta['pl_acc'])}% correct" if meta["pl_acc"] is not None else "used (last round)",
                    "a5") + "</div>")
@@ -1737,17 +1769,24 @@ def detail_frames(run_dir: Path) -> Tuple[pd.DataFrame, pd.DataFrame]:
 
 THESIS_VALUES = {"acc": "Best test accuracy (%)", "f1": "Best macro F1 (%)",
                  "val": "Test accuracy at the best validation round (%)",
-                 "ratio": "Relative accuracy ratio (method / FedAvg, same setting)"}
-THESIS_COLUMN = {"acc": "best_acc", "f1": "best_f1", "val": "test_at_val", "ratio": "best_acc"}
+                 "tail": f"Mean test accuracy over the last {TAIL_ROUNDS} rounds (%)",
+                 "ratio": "Relative accuracy ratio (method / FedAvg, same setting; best accuracy)",
+                 "ratio_tail": f"Relative accuracy ratio (method / FedAvg, same setting; mean of the last "
+                               f"{TAIL_ROUNDS} rounds)"}
+THESIS_COLUMN = {"acc": "best_acc", "f1": "best_f1", "val": "test_at_val", "tail": "tail_acc",
+                 "ratio": "best_acc", "ratio_tail": "tail_acc"}
+RATIO_VALUES = ("ratio", "ratio_tail")
 
 
 def thesis_table(runs: List[Dict[str, Any]], value: str = "acc") -> pd.DataFrame:
     """Rows = algorithm (variant), columns = dataset · labels · α.
 
     ``value``: ``acc`` best test accuracy (%), ``f1`` best macro F1 (%), ``val`` test accuracy
-    at the round with the best validation accuracy (runs with ``data.val_ratio > 0``), ``ratio``
-    best accuracy divided by FedAvg's best accuracy in the same column (the ADD's Eq. 7; FedAvg
-    trained on the same labeled data, i.e. the low baseline). Only finished runs count; for
+    at the round with the best validation accuracy (runs with ``data.val_ratio > 0``), ``tail``
+    mean test accuracy over the last :data:`TAIL_ROUNDS` rounds (%), ``ratio`` best accuracy
+    divided by FedAvg's best accuracy in the same column (the ADD's Eq. 7; FedAvg trained on the
+    same labeled data, i.e. the low baseline), ``ratio_tail`` the same ratio of the last-rounds
+    means (less noisy at low alpha). Only finished runs count; for
     repeated runs of the same name the most recent one is used.
 
     Runs that differ only in the seed (grid ``seeds``) are averaged, as in the FedLabel paper:
@@ -1780,7 +1819,7 @@ def thesis_table(runs: List[Dict[str, Any]], value: str = "acc") -> pd.DataFrame
     piv = cells.mean().unstack("setting")
     std = cells.std(ddof=0).unstack("setting").reindex_like(piv)
     n = cells.count().unstack("setting").reindex_like(piv)
-    if value == "ratio":
+    if value in RATIO_VALUES:
         base = piv.loc["FedAvg"] if "FedAvg" in piv.index else None
         piv = piv / base if base is not None else piv * float("nan")
         std = std * float("nan")
@@ -1788,7 +1827,7 @@ def thesis_table(runs: List[Dict[str, Any]], value: str = "acc") -> pd.DataFrame
         piv, std = piv * 100, std * 100
     order = [algo_label(a) for a in ALGO_ORDER]
     idx = sorted(piv.index, key=lambda v: (order.index(v.split(" (")[0]) if v.split(" (")[0] in order else 99, v))
-    digits = 3 if value == "ratio" else 2
+    digits = 3 if value in RATIO_VALUES else 2
 
     def tidy(t):
         t = t.reindex(idx).round(digits).reset_index().rename(columns={"variant": "algorithm"})
@@ -2664,8 +2703,8 @@ def build_app():
                         gr.Markdown("One row per algorithm, one column per dataset · labels · α, from finished "
                                     "runs (latest run of each name). Runs repeated with other seeds "
                                     "(grid `seeds`) are averaged: **mean ± std**, as in the FedLabel paper. "
-                                    "The ratio divides by FedAvg's best accuracy in the same column (ADD "
-                                    "Eq. 7). *Test acc. at best validation* needs runs with a validation "
+                                    "The ratios divide by FedAvg in the same column (ADD Eq. 7), by the best "
+                                    f"accuracy or by the mean of the last {TAIL_ROUNDS} rounds (steadier at low α). *Test acc. at best validation* needs runs with a validation "
                                     "set (`data.val_ratio`). Bold in LaTeX = best in column; the table "
                                     "uses the `booktabs` package.")
                         thesis_value = gr.Radio([(lab, k) for k, lab in THESIS_VALUES.items()], value="acc",
@@ -3176,7 +3215,7 @@ def build_app():
                    and (not algo_filter or r["variant"] in algo_filter)]
             board_df = leaderboard(sel)
             thesis_df = thesis_table(sel, value_key)
-            latex = to_latex(thesis_df, THESIS_VALUES[value_key], digits=3 if value_key == "ratio" else 2)
+            latex = to_latex(thesis_df, THESIS_VALUES[value_key], digits=3 if value_key in RATIO_VALUES else 2)
             csv_link = download_link("Leaderboard CSV", filename="leaderboard.csv",
                                      data=board_df.to_csv(index=False).encode("utf-8"))
             tex_link = download_link("Thesis table LaTeX", filename="thesis_table.tex", data=latex.encode("utf-8"))

@@ -857,3 +857,48 @@ def test_defaults_are_15_steps_and_equal_batches():
     assert StrategyConfig().local_steps == 15
     assert DataConfig().unlabeled_batch_ratio == 1
     assert DataConfig().batch_size == 20
+
+
+def test_tail_mean_of_last_rounds(tmp_path):
+    """Mean / std of the test accuracy over the last TAIL_ROUNDS rounds: leaderboard column, run
+    page card, thesis table values ``tail`` and ``ratio_tail``."""
+    pytest.importorskip("gradio")
+    from ssfl import gui
+    rounds = list(range(5, 805, 5))                                   # 160 evaluations, every 5 rounds
+    accs = [0.2 if r <= 700 else (0.3 if r % 10 else 0.5) for r in rounds]
+    m, s, first, n = gui.tail_stats(rounds, accs)
+    assert first == 705 and n == 20 and abs(m - 0.4) < 1e-9 and abs(s - 0.1) < 1e-9
+    assert gui.tail_stats([], []) == (None, None, None, 0)
+    assert gui.tail_stats([5, 10], [0.1, float("nan")])[:2] == (0.1, 0.0)   # NaN ignored, short run
+
+    def r(variant, best, tail, base):
+        return {"base": base, "group": base, "seed": 0, "dataset": "cifar10", "labels": 0.2, "alpha": 0.1,
+                "variant": variant, "best_acc": best, "tail_acc": tail, "finished": True, "mtime": 1}
+    runs = [r("FedAvg", 0.40, 0.30, "c_fedavg"), r("FedLabel", 0.50, 0.45, "c_fedlabel")]
+    col = "cifar10 20% α0.1"
+    assert gui.thesis_table(runs, "tail").loc[1, col] == 45.0
+    assert abs(gui.thesis_table(runs, "ratio_tail").loc[1, col] - 1.5) < 1e-9
+    assert abs(gui.thesis_table(runs, "ratio").loc[1, col] - 1.25) < 1e-9
+
+
+def test_tail_mean_in_leaderboard_and_run_page(tmp_path):
+    pytest.importorskip("gradio")
+    import numpy as np
+    from ssfl import Experiment, ExperimentConfig, gui
+    from ssfl.config import apply_overrides
+    raw = {"name": "t", "device": "cpu", "output_dir": str(tmp_path),
+           "data": {"dataset": "synthetic", "batch_size": 8, "labeled_ratio": 0.2},
+           "model": {"name": "simple_cnn", "params": {"width": 8}},
+           "strategy": {"name": "fedavg", "local_steps": 2},
+           "server": {"rounds": 3, "num_clients": 4, "client_fraction": 0.5}}
+    exp = Experiment(ExperimentConfig.from_dict(apply_overrides(raw, {})), verbose=False)
+    exp.run()
+    runs = gui.scan_runs(str(tmp_path))
+    hist = [h for h in exp.history if "test_acc" in h]
+    want = float(np.mean([h["test_acc"] for h in hist]))
+    assert abs(runs[0]["tail_acc"] - want) < 1e-6 and runs[0]["tail_n"] == len(hist)
+    board = gui.leaderboard(runs)
+    assert board.loc[0, f"mean last {gui.TAIL_ROUNDS}"].startswith(f"{100 * want:.2f} ± ")
+    assert f"Mean, last {gui.TAIL_ROUNDS} rounds" in gui.render_run_details(runs[0], exp.out_dir)
+    row = gui._kpi_row({"history": exp.history, "best": max(h["test_acc"] for h in hist)})
+    assert f"Mean, last {gui.TAIL_ROUNDS} rounds" in row and f"{100 * want:.1f}" in row
