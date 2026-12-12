@@ -1,0 +1,202 @@
+"""FedLabel as implemented in Microsoft FLUTE (``FedLabels``).
+
+Source: https://github.com/microsoft/msrflute (MIT, archived), commit 0e8762b0 (December 2022):
+``core/strategies/fedlabels.py`` (server), ``core/trainer.py: run_train_epoch_sup`` (client),
+``utils/utils.py: get_label_VAT`` (pseudo-labels), ``experiments/semisupervision`` (CIFAR-100
+settings). It was ported from the code of the paper's first author, but it is older than the
+ICCV 2023 paper and differs from it in several places. ``fedlabel`` follows the paper; this
+strategy follows that code. Reimplemented here, not copied.
+"""
+from __future__ import annotations
+
+import copy
+from collections import defaultdict
+from typing import Dict, Optional
+
+import torch
+import torch.nn.functional as F
+
+from ..registry import STRATEGIES
+from .base import Strategy, round_batches
+
+
+@STRATEGIES.register("fedlabel_flute")
+class FedLabelFlute(Strategy):
+    """FedLabel, FLUTE version.
+
+    **Client, stage 1.** ``w_L`` = ``W_t`` + ``sup_steps`` SGD steps of cross-entropy on labeled batches.
+
+    **Client, stage 2** (from round ``burn_in`` + 1 on). ``w_U`` starts from ``W_t`` and takes
+    ``unsup_steps`` steps. Per unlabeled sample, ``W_t`` and ``w_L`` (both in eval mode) predict the
+    weak view; the one whose softmax **probabilities** have the larger variance gives the
+    pseudo-label (ties: ``W_t``), kept if its top probability is > ``beta``. Loss:
+
+        mean over kept of CE(w_U(strong), y_hat)
+        + lambda_kl * mean over agreeing of ratio * KL(softmax(w_L(weak)) || softmax(w_U(weak)))
+        + l2_lambda * sum over parameter tensors of mean((w_U - W_t)^2)
+
+    ``agreeing`` = kept samples where ``W_t`` and ``w_L`` predict the same class; ``ratio`` = smaller /
+    larger variance. The KL target is always ``w_L``, on the weak view. With no kept sample the step is
+    skipped. FLUTE never clears the gradient between these steps, so every step also applies all
+    earlier gradients of the round (``accumulate_grad``; the same as SGD with momentum 1).
+
+    **Server.** The two models are averaged over the clients separately, then with each other:
+
+        W_{t+1} = 1/2 * mean_k(w_L,k) + 1/2 * sum_k(n_k * w_U,k) / sum_k(n_k)
+
+    with ``n_k`` = pseudo-labels the client used this round (1 if none). BatchNorm statistics are
+    averaged the same way. ``server.params.weight_by`` therefore has no effect. During the burn-in
+    ``w_U`` = ``W_t``, so a round moves the model by half the supervised update.
+
+    FLUTE's other settings belong to the config, see ``configs/cifar10_fedlabel_flute.yaml``.
+
+    Parameters
+    ----------
+    beta             pseudo-label threshold (strict ``>``).
+    lambda_kl        weight of the consistency term (FLUTE ``vat_consis``).
+    lambda_u         weight of the pseudo-label cross-entropy (``unsup_lamb``).
+    l2_lambda        weight of the penalty that keeps ``w_U`` near ``W_t``.
+    sup_steps        SGD steps on labeled data (``train_ep``); ``strategy.local_steps`` is not used.
+    unsup_steps      SGD steps on unlabeled data (``unsuptrain_ep``).
+    burn_in          first rounds without unlabeled training (``burnout_round``).
+    accumulate_grad  True = as FLUTE; False = clear the gradient every step (normal SGD).
+                     With True, ``strategy.momentum`` applies to stage 1 only.
+    """
+
+    needs_global_model = True
+
+    def __init__(self, cfg, num_classes, beta: float = 0.3, lambda_kl: float = 0.05, lambda_u: float = 1.0,
+                 l2_lambda: float = 10.0, sup_steps: int = 30, unsup_steps: int = 10, burn_in: int = 50,
+                 accumulate_grad: bool = True, **params):
+        super().__init__(cfg, num_classes, **params)
+        self.beta, self.lambda_kl, self.lambda_u = float(beta), float(lambda_kl), float(lambda_u)
+        self.l2_lambda = float(l2_lambda)
+        self.sup_steps, self.unsup_steps, self.burn_in = int(sup_steps), int(unsup_steps), int(burn_in)
+        self.accumulate_grad = bool(accumulate_grad)
+        if self.accumulate_grad and cfg.optimizer != "sgd":
+            raise ValueError("fedlabel_flute: accumulate_grad needs strategy.optimizer: sgd")
+        self.local_model: Optional[torch.nn.Module] = None
+        self._stage2 = False
+        self._reset_sums()
+
+    # ------------------------------------------------------------ server side
+    def _reset_sums(self) -> None:
+        """Running sums of this round's client updates (kept on the training device)."""
+        self._sum_l: Dict[str, torch.Tensor] = {}
+        self._sum_u: Dict[str, torch.Tensor] = {}
+        self._clients, self._weight_u = 0, 0.0
+
+    def on_server_round_start(self, server, selected, rnd: int) -> None:
+        super().on_server_round_start(server, selected, rnd)
+        self._reset_sums()
+
+    def on_server_round_end(self, server, updates, global_state, rnd: int) -> None:
+        """Give every upload the separately averaged step, so the aggregator's weighted mean of
+        them is exactly that step, whatever its weights are."""
+        step = {k: (0.5 * s / self._clients + 0.5 * self._sum_u[k] / self._weight_u).cpu()
+                for k, s in self._sum_l.items()}
+        for u in updates:
+            u.delta = step
+        self._reset_sums()
+
+    # ------------------------------------------------------------ client side
+    def num_steps(self, client) -> int:
+        return ((self.sup_steps if client.data.labeled is not None else 0)
+                + (self.unsup_steps if self._unlabeled_on(client) else 0))
+
+    def _unlabeled_on(self, client) -> bool:
+        return client.data.unlabeled is not None and self.round > self.burn_in
+
+    def make_optimizer(self, model):
+        if not (self._stage2 and self.accumulate_grad):
+            return super().make_optimizer(model)
+        # gradients that are never cleared: step i applies g_1 + ... + g_i, which is momentum 1
+        return torch.optim.SGD(model.parameters(), lr=self.cfg.lr, momentum=1.0,
+                               weight_decay=self.cfg.weight_decay)
+
+    def _sup_loss(self, model, labeled, _):
+        x, y = labeled
+        loss = F.cross_entropy(model(x), y.long().view(-1))
+        return loss, {"loss_sup": loss.detach()}
+
+    def _unsup_loss(self, model, _, unlabeled):
+        u_w, u_s, u_true = unlabeled
+        with torch.no_grad():
+            s_g, s_l = self.global_model(u_w).float(), self.local_model(u_w).float()
+            p_g, p_l = F.softmax(s_g, dim=1), F.softmax(s_l, dim=1)
+            h_g, h_l = p_g.var(dim=1), p_l.var(dim=1)
+            use_local = h_l > h_g                            # tie -> global model
+            top, pseudo = torch.where(use_local[:, None], p_l, p_g).max(dim=1)
+            kept = top > self.beta
+            ratio = torch.minimum(h_g, h_l) / torch.maximum(h_g, h_l).clamp_min(1e-12)
+            agree = kept & (p_g.argmax(dim=1) == p_l.argmax(dim=1))
+        zero = u_w.new_zeros(())
+        n_kept = int(kept.sum())
+        logs = {"mask_rate": kept.float().mean(), "local_selected": use_local.float().mean(),
+                "kl_rate": agree.float().mean(), "loss_unsup": zero, "loss_kl": zero, "loss_l2": zero,
+                "_pl_correct": ((pseudo == u_true) & kept).float().sum(), "_pl_count": kept.float().sum(),
+                "_used_unlabeled": float(n_kept)}
+        if n_kept == 0:
+            return None, logs
+
+        ce = F.cross_entropy(model(u_s[kept]).float(), pseudo[kept])
+        # a forward pass of its own, as in FLUTE: BatchNorm sees the strong and weak views separately
+        log_p_weak = F.log_softmax(model(u_w[kept]).float(), dim=1)
+        kl_each = F.kl_div(log_p_weak, F.log_softmax(s_l[kept], dim=1), reduction="none", log_target=True).sum(dim=1)
+        on = agree[kept].float()
+        kl = (kl_each * ratio[kept] * on).sum() / on.sum().clamp_min(1.0)
+        l2 = sum(F.mse_loss(p, g) for p, g in zip(model.parameters(), self.global_model.parameters()))
+        logs.update(loss_unsup=ce.detach(), loss_kl=kl.detach(), loss_l2=l2.detach())
+        return self.lambda_u * ce + self.lambda_kl * kl + self.l2_lambda * l2, logs
+
+    def local_train(self, model, client, device):
+        self.prepare(model, device)                          # frozen copy of W_t
+        self.on_round_start(model, client)
+        start = {k: v.detach().clone() for k, v in model.state_dict().items()}
+        lab, unl = client.data.labeled, client.data.unlabeled
+        tau = self.sup_steps if lab is not None else 0
+        tau_u = self.unsup_steps if self._unlabeled_on(client) else 0
+        self.total_steps = tau + tau_u
+        sums: Dict[str, object] = defaultdict(float)
+
+        # Stage 1: supervised model w_L
+        self._stage2 = False
+        if tau:
+            self.optimize(model, tau, round_batches(lab, tau), None, self._sup_loss, sums)
+        after_l = {k: v.detach().clone() for k, v in model.state_dict().items()}
+
+        # Stage 2: semi-supervised model w_U, again from W_t
+        after_u = start
+        if tau_u:
+            self.local_model = copy.deepcopy(model).eval()
+            for p in self.local_model.parameters():
+                p.requires_grad_(False)
+            model.load_state_dict(start)
+            self._stage2 = True
+            self.optimize(model, tau_u, None, round_batches(unl, tau_u), self._unsup_loss, sums)
+            self._stage2 = False
+            after_u = {k: v.detach() for k, v in model.state_dict().items()}
+
+        # Upload: both models (here: added to the server's running sums)
+        used_u = float(sums.pop("_used_unlabeled", 0.0))
+        n_k = max(1.0, used_u)
+        merged = dict(start)
+        for k, v0 in start.items():
+            if v0.is_floating_point():
+                d_l, d_u = after_l[k] - v0, after_u[k] - v0
+                self._sum_l[k] = self._sum_l.get(k, 0.0) + d_l
+                self._sum_u[k] = self._sum_u.get(k, 0.0) + n_k * d_u
+                merged[k] = v0 + 0.5 * (d_l + d_u)
+        self._clients += 1
+        self._weight_u += n_k
+        self.aggregation_weight = n_k
+        model.load_state_dict(merged)
+        self.on_round_end(model, client)
+        self.global_model, self.local_model, self._global_params = None, None, None
+
+        metrics = self.summarize(sums, {"loss_sup": tau, "loss_prox": tau + tau_u, "": tau_u})
+        metrics["used_samples"] = (float(len(lab.dataset)) if lab is not None else 0.0) + used_u
+        metrics["loss"] = (metrics.get("loss_sup", 0.0) + self.lambda_u * metrics.get("loss_unsup", 0.0)
+                           + self.lambda_kl * metrics.get("loss_kl", 0.0)
+                           + self.l2_lambda * metrics.get("loss_l2", 0.0))
+        return metrics

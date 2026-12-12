@@ -158,6 +158,12 @@ class GPUAugment:
         x = self.normalize(x)
         return self.cutout(x) if self.use_cutout else x
 
+    def uint8_views(self, x: torch.Tensor):
+        """uint8 ``(weak, strong)`` views before normalisation / Cutout (for :class:`FrozenViews`)."""
+        strong = hed_jitter(self.weak(x), self.stain_strong)
+        return (hed_jitter(self.weak(x), self.stain_weak),
+                self.randaugment(strong) if self.strong_aug == "randaugment" else strong)
+
     def test_view(self, x: torch.Tensor) -> torch.Tensor:
         return self.normalize(x)
 
@@ -210,6 +216,20 @@ class StrongBank:
         return self.bank[k, rows]
 
 
+class FrozenViews:
+    """``data.freeze_aug``: one weak and one strong view of every image, made once and reused in
+    every round. Depends only on the seed, so a resumed run gets the same views, and building
+    it does not change the training random stream. Memory: 2 x the dataset (CIFAR-10: ~300 MB)."""
+
+    def __init__(self, data: "DeviceDataset", aug: GPUAugment, seed: int, chunk: int = 4096):
+        dev = data.images.device
+        self.weak, self.strong = torch.empty_like(data.images), torch.empty_like(data.images)
+        with torch.random.fork_rng(devices=[dev] if dev.type == "cuda" else []):
+            torch.manual_seed(int(seed))
+            for s in range(0, len(data), chunk):
+                self.weak[s:s + chunk], self.strong[s:s + chunk] = aug.uint8_views(data.images[s:s + chunk])
+
+
 class DeviceDataset:
     """A RawDataset copied to the device once: uint8 images (N, C, H, W) + labels."""
 
@@ -233,8 +253,8 @@ class TensorBatches:
     pin_memory = False
 
     def __init__(self, data: DeviceDataset, indices, batch_size: int, shuffle: bool, kind: str,
-                 aug: GPUAugment, bank: Optional[StrongBank] = None):
-        self.data, self.aug, self.kind, self.bank = data, aug, kind, bank
+                 aug: GPUAugment, bank: Optional[StrongBank] = None, views: Optional[FrozenViews] = None):
+        self.data, self.aug, self.kind, self.bank, self.views = data, aug, kind, bank, views
         self.indices = torch.as_tensor(indices, dtype=torch.long, device=data.labels.device)
         n = len(self.indices)
         self.batch_size = min(batch_size, max(1, n))
@@ -253,6 +273,9 @@ class TensorBatches:
 
     def _batch(self, idx: torch.Tensor):
         x, y = self.data.images[idx], self.data.labels[idx]
+        if self.views is not None and self.kind in ("labeled", "unlabeled"):     # data.freeze_aug
+            weak = self.aug.normalize(self.views.weak[idx])
+            return (weak, y) if self.kind == "labeled" else (weak, self.aug.normalize(self.views.strong[idx]), y)
         if self.kind == "labeled":
             return self.aug.weak_view(x), y
         if self.kind == "unlabeled":
@@ -271,4 +294,6 @@ class TensorBatches:
     def weak_only(self, batch_size: int = 256) -> Iterator[torch.Tensor]:
         """Weak views of all samples in order (FedTriNet's threshold pass)."""
         for i in range(0, len(self.indices), batch_size):
-            yield self.aug.weak_view(self.data.images[self.indices[i:i + batch_size]])
+            idx = self.indices[i:i + batch_size]
+            yield (self.aug.normalize(self.views.weak[idx]) if self.views is not None
+                   else self.aug.weak_view(self.data.images[idx]))

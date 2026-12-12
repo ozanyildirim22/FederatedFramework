@@ -61,6 +61,10 @@ ALGO_INFO: Dict[str, Tuple[str, str, str, str]] = {
                  "Supervised local update, then a semi-supervised update from W_t: per sample, the more "
                  "confident of the local and global model gives the pseudo-label; KL to the other model "
                  "where both agree. Uploads Δw_L + Δw_U.", "featured"),
+    "fedlabel_flute": ("FedLabel (FLUTE)", "SSFL · Microsoft FLUTE 2022",
+                       "FedLabel as in Microsoft's FLUTE code, ported from the first author's code before the "
+                       "paper. Averages the supervised and semi-supervised models instead of adding their "
+                       "updates. Use it with the CIFAR-10 (FLUTE) scenario.", "ssl"),
     "fixmatch": ("FixMatch", "SSL baseline · NeurIPS 2020",
                  "Weak-view pseudo-label above τ is enforced on the strong view.", "ssl"),
     "uda": ("UDA", "SSL baseline · NeurIPS 2020",
@@ -70,7 +74,7 @@ ALGO_INFO: Dict[str, Tuple[str, str, str, str]] = {
     "supervised": ("Supervised", "Baseline",
                    "Same as FedAvg on labeled data; with 100% labels it is the upper bound.", "baseline"),
 }
-ALGO_ORDER = ["fedavg", "fedprox", "fedmatch", "fedtrinet", "fedlabel", "fixmatch", "uda", "pseudolabel",
+ALGO_ORDER = ["fedavg", "fedprox", "fedmatch", "fedtrinet", "fedlabel", "fedlabel_flute", "fixmatch", "uda", "pseudolabel",
               "supervised"]
 
 #: preset file -> (icon, title, subtitle)
@@ -81,6 +85,7 @@ PRESET_INFO = {
     "cifar10_fedlabel.yaml": ("", "CIFAR-10", "Cross-device · 100 clients · ResNet-34"),
     "organamnist_fedlabel_test1.yaml": ("", "OrganAMNIST (test1)", "test1 settings · 3 of 10 clients · fast"),
     "cifar10_fedlabel_test1.yaml": ("", "CIFAR-10 (test1)", "test1 settings · batch 20 · fast"),
+    "cifar10_fedlabel_flute.yaml": ("", "CIFAR-10 (FLUTE)", "Microsoft FLUTE settings · batch 64 · BatchNorm"),
 }
 
 #: parameter -> (help text, choices or None)
@@ -94,6 +99,10 @@ PARAM_HELP: Dict[str, Tuple[str, Optional[List[str]]]] = {
                     "unsup_epochs, else 15", None),
     "weight_by_used": ("Aggregation weight r_k = samples used this round (paper's Alg. 1)", None),
     "threshold": ("UDA confidence mask: keep if top probability > threshold", None),
+    "lambda_kl": ("Weight of the global–local consistency (KL) loss", None),
+    "l2_lambda": ("Weight of the penalty that keeps the semi-supervised model near the global model", None),
+    "burn_in": ("First rounds that train on labeled data only", None),
+    "accumulate_grad": ("Keep adding up the gradients over the unlabeled steps, as FLUTE does; off = normal SGD", None),
     "lambda0": ("λ₀: scale of the global–local consistency weight", None),
     "sup_epochs": ("τ in epochs on labeled data (Step 1), if sup_steps and Local steps are empty; "
                    "empty = 15 steps", None),
@@ -179,7 +188,7 @@ FIELDS = [
     "data.dataset", "data.root", "data.image_size", "data.partitioner", "data.alpha",
     "data.labeled_ratio", "data.batch_size", "data.unlabeled_batch_ratio", "data.num_workers",
     "data.strong_aug", "data.augment_device", "data.randaugment_n", "data.randaugment_m", "data.cutout",
-    "data.strong_bank",
+    "data.strong_bank", "data.freeze_aug",
     "data.split", "data.hflip", "data.aug_policy", "data.holdout", "data.val_ratio", "data.test_ratio",
     "model.name", "model.norm", "model.params",
     "strategy.local_epochs", "strategy.local_steps", "strategy.optimizer",
@@ -1636,7 +1645,8 @@ def render_run_details(meta: Dict[str, Any], run_dir: Path) -> str:
                            ("horizontal flip", {True: "on", False: "off"}.get(summ.get("hflip"), "on (not recorded)")),
                            ("augmentation policy", data.get("aug_policy", "standard")),
                            ("augmentation on", data.get("augment_device", "cpu")),
-                           ("strong views", f"precomputed, {data['strong_bank']} per image"
+                           ("strong views", "one fixed view per image" if data.get("freeze_aug") else
+                            f"precomputed, {data['strong_bank']} per image"
                             if data.get("strong_bank") else "new every step"),
                            ("DataLoader workers", summ.get("num_workers", data.get("num_workers")))])),
         ("Federation", _rows([("clients N", server.get("num_clients")), ("clients per round C", server.get("client_fraction")),
@@ -2416,6 +2426,9 @@ def build_app():
                                                         label="Precomputed strong views",
                                                         info="gpu only: K RandAugment copies per image made "
                                                              "once before training (faster); 0 = new every step")
+                                freeze_aug = gr.Checkbox(v["data.freeze_aug"], label="Reuse augmented views",
+                                                         info="one fixed weak and strong view per image in "
+                                                              "every round (FLUTE); off = new every step")
                                 split = gr.Dropdown(["random", "stratified"], value=v["data.split"],
                                                     label="Labeled split", info="random = ADD")
                                 hflip = gr.Dropdown(["auto", "on", "off"], value=v["data.hflip"],
@@ -2699,7 +2712,8 @@ def build_app():
         # ============================================================ wiring
         components = [name, seed, device, output_dir,
                       dataset, root, image_size, partitioner, alpha, labeled_ratio, batch_size,
-                      unl_ratio, num_workers, strong_aug, augment_device, ra_n, ra_m, cutout, strong_bank, split, hflip,
+                      unl_ratio, num_workers, strong_aug, augment_device, ra_n, ra_m, cutout, strong_bank, freeze_aug,
+                      split, hflip,
                       aug_policy, holdout, val_ratio, test_ratio,
                       model_name, norm, model_params,
                       local_epochs, local_steps, optimizer, lr, momentum, weight_decay,

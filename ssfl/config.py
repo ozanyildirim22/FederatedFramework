@@ -38,6 +38,8 @@ class DataConfig:
     strong_bank: int = 0                # augment_device gpu only: K > 0 precomputes K RandAugment copies of
                                         # every unlabeled image before training (faster; each step picks one
                                         # copy + fresh flip / crop); 0 = new RandAugment every step
+    freeze_aug: bool = False            # true: every image gets ONE weak and ONE strong view, made once and
+                                        # reused in every round (Microsoft FLUTE); false = new views each step
     hflip: Optional[bool] = None        # random horizontal flip in weak/strong views; None = auto
                                         # (off for OrganAMNIST: left/right organ classes)
     split: str = "random"               # labeled/unlabeled split per client: random (ADD) | stratified

@@ -1,0 +1,30 @@
+# Do Microsoft FLUTE's settings give the FedLabel paper's CIFAR-10 numbers?
+#
+# 6 runs of 1,000 rounds, the FedLabel ones first. Test accuracy in the paper (Tables 3 and 4):
+#
+#                          α 0.1    α 1
+#   FedLabel 20 % labels   46.05    48.89     <- fedlabel_flute
+#   FedAvg   20 % labels   28.83    40.11
+#   FedAvg  100 % labels   44.67    57.17
+#
+# Also compare the curve shape: the paper's curves are nearly flat from round ~200 on.
+#
+#   python -m ssfl --grid configs/grids/flute.yaml --dry-run
+#   python -m ssfl --grid configs/grids/flute.yaml
+# GUI: Thesis grid tab, grid file flute.yaml.
+
+common:
+  data.augment_device: gpu        # Fast GPU mode
+  strategy.precision: bf16        # GPUs without bf16 (TITAN V) use fp32
+  strategy.cudnn_benchmark: true
+
+algorithms:
+  fedlabel_flute: {beta: 0.3, lambda_kl: 0.05, lambda_u: 1.0, l2_lambda: 10.0, sup_steps: 30,
+                   unsup_steps: 10, burn_in: 50, accumulate_grad: true}
+  fedavg: {}
+
+experiments:
+  - {config: configs/cifar10_fedlabel_flute.yaml, tag: flute, algorithms: [fedlabel_flute],
+     labeled_ratio: [0.2], alpha: [0.1, 1.0]}
+  - {config: configs/cifar10_fedlabel_flute.yaml, tag: flute, algorithms: [fedavg],
+     labeled_ratio: [0.2, 1.0], alpha: [0.1, 1.0]}
