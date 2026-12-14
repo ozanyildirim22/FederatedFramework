@@ -466,10 +466,15 @@ class Experiment:
 
     def _write_csv(self) -> None:
         keys = sorted({k for r in self.history for k in r}, key=lambda k: (k != "round", k))
-        with open(self.out_dir / "metrics.csv", "w", newline="") as f:
+        # write a temporary file and swap it in, as for summary.json: rewriting metrics.csv in
+        # place lets a reader (the GUI, parallel runs) see a half-written file, e.g. only the
+        # first ~50 rounds, and show their accuracy as the run's current "mean of last 100"
+        tmp = self.out_dir / "metrics.csv.tmp"
+        with open(tmp, "w", newline="") as f:
             w = csv.DictWriter(f, fieldnames=keys)
             w.writeheader()
             w.writerows(self.history)
+        tmp.replace(self.out_dir / "metrics.csv")
 
 
 def run_pausable(exp: "Experiment") -> List[Dict[str, float]]:
