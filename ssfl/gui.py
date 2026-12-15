@@ -2061,25 +2061,34 @@ def partition_stats(manager) -> str:
 
 
 # ------------------------------------------------------------------ app
-THEME_ARGS = dict(primary_hue="teal", secondary_hue="stone", neutral_hue="stone", radius_size="md")
-#: Lab paper by day, instrument graphite by night. Primary buttons: the teal accent on light,
-#: an off-white with dark text on dark.
-THEME_SET = dict(body_background_fill="#f4f3ee", body_background_fill_dark="#121211",
-                 background_fill_primary="#fbfaf7", background_fill_primary_dark="#181817",
-                 background_fill_secondary="#f0efe9", background_fill_secondary_dark="#1e1e1c",
-                 block_background_fill="#fbfaf7", block_background_fill_dark="#1a1a18",
-                 border_color_primary="#e2e0d8", border_color_primary_dark="#2d2c29",
-                 input_background_fill="#fefefc", input_background_fill_dark="#22221f",
-                 body_text_color="#1d1c1a", body_text_color_dark="#ecebe6",
-                 body_text_color_subdued="#6d6a62", body_text_color_subdued_dark="#9d9a90",
-                 button_primary_background_fill="#0f766e", button_primary_background_fill_hover="#115e59",
-                 button_primary_text_color="#ffffff", button_primary_border_color="#0f766e",
-                 button_primary_background_fill_dark="*neutral_100",
-                 button_primary_background_fill_hover_dark="*neutral_200",
-                 button_primary_text_color_dark="*neutral_900", button_primary_border_color_dark="*neutral_100",
+THEME_ARGS = dict(primary_hue="blue", secondary_hue="slate", neutral_hue="slate", radius_size="md")
+#: White page, dark ink; each settings panel has its own tint and the run controls sit on a navy bar.
+#: Dark mode: slate panels with the same accents.
+THEME_SET = dict(body_background_fill="#ffffff", body_background_fill_dark="#0f141c",
+                 background_fill_primary="#ffffff", background_fill_primary_dark="#151b25",
+                 background_fill_secondary="#f8fafc", background_fill_secondary_dark="#1a2230",
+                 block_background_fill="#ffffff", block_background_fill_dark="#151b25",
+                 border_color_primary="#e2e8f0", border_color_primary_dark="#2a3444",
+                 input_background_fill="#ffffff", input_background_fill_dark="#1d2533",
+                 body_text_color="#1a202c", body_text_color_dark="#e8edf4",
+                 body_text_color_subdued="#4a5568", body_text_color_subdued_dark="#a3afc0",
+                 block_label_text_color="#2d3748", block_label_text_color_dark="#cbd5e1",
+                 block_title_text_color="#1a202c", block_title_text_color_dark="#e8edf4",
+                 block_label_text_weight="600", block_title_text_weight="600",
+                 button_primary_background_fill="#1e3a5f", button_primary_background_fill_hover="#16304f",
+                 button_primary_text_color="#ffffff", button_primary_border_color="#1e3a5f",
+                 button_primary_background_fill_dark="#3b82f6",
+                 button_primary_background_fill_hover_dark="#2f6fd8",
+                 button_primary_text_color_dark="#ffffff", button_primary_border_color_dark="#3b82f6",
+                 button_secondary_background_fill="#f1f5f9", button_secondary_background_fill_hover="#e2e8f0",
+                 button_secondary_text_color="#1a202c", button_secondary_border_color="#e2e8f0",
+                 button_cancel_background_fill="#c53030", button_cancel_background_fill_hover="#a82828",
+                 button_cancel_text_color="#ffffff", button_cancel_border_color="#c53030",
+                 slider_color="#1d5fa8", slider_color_dark="#60a5fa",
+                 checkbox_background_color_selected="#6941b8", checkbox_border_color_selected="#6941b8",
                  block_shadow="none", block_shadow_dark="none", shadow_drop="none", shadow_drop_lg="none",
-                 checkbox_label_shadow="none", button_large_text_weight="500",
-                 button_medium_text_weight="500", button_small_text_weight="500")
+                 checkbox_label_shadow="none", button_large_text_weight="600",
+                 button_medium_text_weight="600", button_small_text_weight="600")
 
 
 def make_theme():
@@ -2090,30 +2099,41 @@ def make_theme():
                           ).set(**THEME_SET)
 
 CSS = r"""
-@import url('https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap');
-/* SSFL Studio: a lab notebook on paper (dark: instrument graphite). One teal accent, a serif
-   for headings and figures, mono for meta. Spacing on a 4px grid; radii: controls 8, cards 12. */
-:root { --ss-serif:"Newsreader", "Iowan Old Style", Georgia, serif; --ss-a:#0f766e; --ss-a-soft:rgba(15,118,110,.08); --ss-ok:#3f7d4e; --ss-warn:#a16207; --ss-err:#b4413b;
-  --ss-line:rgba(24,24,27,.08); --ss-ease:cubic-bezier(.2,0,0,1); }
-.dark { --ss-a:#5fb3a7; --ss-a-soft:rgba(95,179,167,.10); --ss-ok:#7fb48a; --ss-warn:#d4a24c; --ss-err:#e07a72;
-  --ss-line:rgba(250,250,250,.08); }
+/* SSFL Studio: white page, dark ink, sans throughout. Each settings panel has its own tint
+   (scenario blue, algorithms violet, settings amber), the run controls sit on a navy bar and the
+   KPI cards carry a colour stripe on the left. Spacing on a 4px grid; radii: controls 8, cards 12. */
+:root { --ss-head:var(--font); --ss-a:#1d5fa8; --ss-a-soft:rgba(29,95,168,.08); --ss-ok:#2f855a; --ss-warn:#b26a00;
+  --ss-err:#c53030; --ss-line:rgba(15,23,42,.08); --ss-ease:cubic-bezier(.2,0,0,1); --ss-navy:#1e3a5f;
+  --ss-card:#ffffff; --ss-kline:#e2e8f0;
+  --ss-p1:#eaf2fb; --ss-p1-ink:#123f72; --ss-p1-a:#1d5fa8;
+  --ss-p2:#f2edfb; --ss-p2-ink:#43237f; --ss-p2-a:#6941b8;
+  --ss-p3:#fbf3e6; --ss-p3-ink:#7a4800; --ss-p3-a:#b26a00;
+  --ss-k1:#2f54eb; --ss-k2:#0ea5e9; --ss-k3:#16a34a; --ss-k4:#a855f7; --ss-k5:#f59e0b; --ss-k0:#64748b; }
+.dark { --ss-a:#60a5fa; --ss-a-soft:rgba(96,165,250,.12); --ss-ok:#4ade80; --ss-warn:#fbbf24; --ss-err:#f87171;
+  --ss-line:rgba(250,250,250,.08); --ss-navy:#1c2f4d; --ss-card:#1d2533; --ss-kline:#2a3444;
+  --ss-p1:#14233a; --ss-p1-ink:#93c5fd; --ss-p1-a:#3b82f6;
+  --ss-p2:#211a36; --ss-p2-ink:#c4b5fd; --ss-p2-a:#7c5cd6;
+  --ss-p3:#2b2113; --ss-p3-ink:#fcd34d; --ss-p3-a:#f59e0b; }
 .gradio-container { width: 100% !important; max-width: 1480px !important; margin: 0 auto !important; }
 html, body { overflow-x: hidden; }
 footer { display:none !important; }
 .gradio-container { font-variant-numeric: tabular-nums; }
 
 /* header */
-.hero { display:flex; justify-content:space-between; align-items:flex-end; gap:16px; flex-wrap:wrap;
-  padding:12px 0 16px; margin-bottom:8px; border-bottom:3px double var(--border-color-primary); }
+.hero { display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap;
+  padding:12px 0 16px; margin-bottom:4px; }
 .hero-main { display:flex; align-items:center; gap:16px; min-width:0; }
-.hero h1 { margin:0 !important; font-family:var(--ss-serif); font-size:32px !important; font-weight:500 !important;
+.hero h1 { margin:0 !important; font-family:var(--ss-head); font-size:30px !important; font-weight:700 !important;
   letter-spacing:-.015em; line-height:1.1 !important; }
 .hero p { margin:4px 0 0 !important; font-size:13px; line-height:1.4; max-width:600px;
   color:var(--body-text-color-subdued) !important; }
-.logo { width:40px; height:40px; flex:none; color:var(--ss-a); }
-.chips { display:flex; gap:16px; flex-wrap:wrap; font-family:var(--font-mono); font-size:12px;
-  color:var(--body-text-color-subdued); }
-.chip { display:inline-flex; align-items:center; gap:8px; white-space:nowrap; }
+.logo { width:48px; height:48px; flex:none; padding:8px; border-radius:12px; box-sizing:border-box;
+  background:var(--ss-navy); color:#fff; }
+.logo circle { fill:#fff !important; } .logo line { stroke:#fff !important; }
+.chips { display:flex; gap:8px; flex-wrap:wrap; font-family:var(--font-mono); font-size:12px;
+  color:var(--body-text-color); }
+.chip { display:inline-flex; align-items:center; gap:8px; white-space:nowrap; padding:4px 10px; border-radius:999px;
+  background:var(--background-fill-secondary); border:1px solid var(--border-color-primary); }
 @media (max-width: 640px) {
   .hero-main { align-items:flex-start; }
   .chips { gap:8px 16px; }
@@ -2123,25 +2143,41 @@ footer { display:none !important; }
 .led.on { background:var(--ss-ok); }
 
 /* panels and section titles */
-.panel { border-radius:12px !important; }
-.sec-title { display:flex; align-items:baseline; gap:8px; margin:0 0 4px; }
-.sec-title .n { font-family:var(--font-mono); font-size:12px; color:var(--ss-a); min-width:16px; }
-.sec-title b { font-family:var(--ss-serif); font-size:18px; font-weight:500; letter-spacing:-.005em; }
-.sec-title span.muted { font-size:12px; margin-left:4px; }
+.panel { border-radius:12px !important; border:none !important; padding:4px !important; }
+/* a tinted panel: the Group and every block inside share the tint, cards and inputs stay white */
+.panel.p1 { --ss-p:var(--ss-p1); --ss-p-ink:var(--ss-p1-ink); --ss-p-a:var(--ss-p1-a); }
+.panel.p2 { --ss-p:var(--ss-p2); --ss-p-ink:var(--ss-p2-ink); --ss-p-a:var(--ss-p2-a); }
+.panel.p3 { --ss-p:var(--ss-p3); --ss-p-ink:var(--ss-p3-ink); --ss-p-a:var(--ss-p3-a); }
+.panel.p1, .panel.p2, .panel.p3 { --block-background-fill:var(--ss-p); --background-fill-primary:var(--ss-p);
+  --border-color-primary:transparent; --slider-color:var(--ss-p-a); background:var(--ss-p) !important; }
+.panel.p1 > *, .panel.p2 > *, .panel.p3 > * { background:var(--ss-p) !important; }
+.panel .cards .wrap label, .panel .algo-card { --border-color-primary:#e2e8f0; }
+.dark .panel .cards .wrap label, .dark .panel .algo-card { --border-color-primary:#2a3444; }
+.panel input[type=number], .panel textarea, .panel input[type=text] { background:var(--ss-card) !important; }
+.sec-title { display:flex; align-items:center; gap:10px; margin:4px 0 6px; }
+.sec-title .n { width:24px; height:24px; flex:none; border-radius:7px; display:grid; place-items:center;
+  font-size:12px; font-weight:700; color:#fff; background:var(--ss-p-a, var(--ss-a)); }
+.sec-title b { font-family:var(--ss-head); font-size:17px; font-weight:700; color:var(--ss-p-ink, var(--body-text-color)); }
+.sec-title span.muted { font-size:12px; margin-left:auto; }
 .muted { color:var(--body-text-color-subdued); font-weight:400; margin-left:8px; }
 .small { font-size:12px; margin-top:8px; }
 
 /* scenario + algorithm cards (radio / checkbox groups) */
 .cards .wrap { display:grid !important; grid-template-columns: repeat(auto-fill, minmax(208px, 1fr)); gap:8px; }
 .cards .wrap label { margin:0 !important; padding:12px !important; border-radius:8px !important;
-  border:1px solid var(--border-color-primary) !important; background:var(--block-background-fill) !important;
+  border:1px solid var(--border-color-primary) !important; background:var(--ss-card) !important;
   transition: border-color .15s var(--ss-ease), background-color .15s var(--ss-ease); cursor:pointer;
   min-height:48px; font-weight:400; box-shadow:none !important; }
 .cards .wrap label:hover { border-color: color-mix(in srgb, var(--body-text-color) 28%, transparent) !important; }
-.cards .wrap label.selected, .cards .wrap label:has(input:checked) { border-color:var(--ss-a) !important;
-  background: var(--ss-a-soft) !important; color: var(--body-text-color) !important; box-shadow:none !important; }
+.cards .wrap label.selected, .cards .wrap label:has(input:checked) { border-color:var(--ss-p-a, var(--ss-a)) !important;
+  background: var(--ss-card) !important; color: var(--body-text-color) !important;
+  box-shadow: inset 0 0 0 1px var(--ss-p-a, var(--ss-a)) !important; }
+.algos .wrap label.selected, .algos .wrap label:has(input:checked) { background:var(--ss-p-a, var(--ss-a)) !important;
+  color:#fff !important; }
+.algos .wrap label.selected span, .algos .wrap label:has(input:checked) span { color:#fff !important; font-weight:600; }
 .cards .wrap label:has(input:focus-visible) { outline:2px solid var(--ss-a); outline-offset:2px; }
-.cards .wrap label.selected span, .cards .wrap label:has(input:checked) span { color: var(--body-text-color) !important; }
+.cards:not(.algos) .wrap label.selected span, .cards:not(.algos) .wrap label:has(input:checked) span {
+  color: var(--body-text-color) !important; }
 .cards .wrap label span { line-height:1.4; }
 .algos .wrap { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); }
 
@@ -2151,10 +2187,10 @@ footer { display:none !important; }
 .clear-note { font-size:13px; padding:4px 0; line-height:1.5; }
 .clear-note ul { margin:8px 0 0 20px; }
 .algo-card { border-radius:12px; padding:12px 16px; border:1px solid var(--border-color-primary);
-  background:var(--block-background-fill); }
+  background:var(--ss-card); }
 .algo-card.k-featured { border-color: color-mix(in srgb, var(--ss-a) 40%, transparent); }
 .algo-top { display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:4px; }
-.algo-top b { font-family:var(--ss-serif); font-size:17px; font-weight:500; }
+.algo-top b { font-family:var(--ss-head); font-size:16px; font-weight:700; }
 .algo-desc { font-size:13px; line-height:1.5; color:var(--body-text-color-subdued); }
 .algo-card code { display:inline-block; margin-top:8px; font-size:12px; }
 .algo-note { grid-column:1/-1; font-size:12px; color:var(--body-text-color-subdued); }
@@ -2162,8 +2198,24 @@ footer { display:none !important; }
 .t-featured { color:var(--ss-a); }
 .t-custom { color:var(--ss-warn); }
 
-/* buttons: colours come from the theme (accent fill on light, off-white on dark) */
-.launch button, button.launch { font-size:15px !important; font-weight:500 !important; min-height:48px;
+/* run bar: navy strip; Launch white, Stop red, the rest translucent; gaps split start / control / tools */
+.runbar { background:var(--ss-navy) !important; border-radius:12px; padding:10px 12px !important; gap:8px !important;
+  display:grid !important; grid-template-columns: 1.4fr 1.5fr 1fr 1fr 1fr; align-items:stretch; }
+.runbar button { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.runbar > * { min-width:0 !important; }
+@media (max-width: 900px) { .runbar { grid-template-columns: repeat(2, minmax(0,1fr)); } }
+.runbar button { background:rgba(255,255,255,.12) !important; color:#fff !important;
+  border:1px solid rgba(255,255,255,.18) !important; min-height:40px; }
+.runbar button:hover { background:rgba(255,255,255,.2) !important; }
+.runbar button.launch { background:#fff !important; color:var(--ss-navy) !important; border-color:#fff !important; }
+.runbar button.launch:hover { background:#e8eef7 !important; }
+.runbar button.stop { background:#c53030 !important; border-color:#c53030 !important; }
+.runbar button.stop:hover { background:#a82828 !important; }
+.runbar .gap-l { margin-left:10px !important; }
+.runbar .tool { grid-row:2; min-height:36px; font-size:13px !important; }
+.runbar .tool.t1 { grid-column:1; } .runbar .tool.t2 { grid-column:2; } .runbar .tool.t3 { grid-column:3; }
+/* buttons: colours come from the theme */
+.launch button, button.launch { font-size:15px !important; font-weight:700 !important; min-height:44px;
   box-shadow:none !important; }
 button { transition: background-color .15s var(--ss-ease), border-color .15s var(--ss-ease), color .15s var(--ss-ease); }
 button:active { transform: scale(.98); }
@@ -2172,7 +2224,12 @@ button:active { transform: scale(.98); }
 .status { border-radius:12px; padding:16px 20px; border:1px solid var(--border-color-primary);
   background: var(--block-background-fill); }
 .status-head { display:flex; align-items:center; gap:4px; font-size:14px; flex-wrap:wrap; }
-.status-head b { font-weight:500; }
+.status-head b { font-weight:700; }
+.status-running, .status-done { background:color-mix(in srgb, var(--ss-ok) 10%, var(--block-background-fill)) !important;
+  border-color:color-mix(in srgb, var(--ss-ok) 35%, transparent) !important; }
+.status-error { border-color:var(--ss-err) !important; }
+.status-paused, .status-stopped, .status-pausing, .status-stopping {
+  background:color-mix(in srgb, var(--ss-warn) 8%, var(--block-background-fill)) !important; }
 .status .dot { width:8px; height:8px; border-radius:50%; background:var(--body-text-color-subdued);
   margin-right:8px; flex:none; }
 /* the one moving thing: a job is training right now */
@@ -2191,7 +2248,7 @@ button:active { transform: scale(.98); }
 .fedring .nodes circle.on { fill:var(--ss-a); fill-opacity:1; stroke:var(--block-background-fill); stroke-width:1.5; }
 .fedring .hub { fill:var(--block-background-fill); stroke:var(--border-color-primary); }
 .status-running .fedring .hub { stroke:var(--ss-a); }
-.fedring .hub-r { font-family:var(--ss-serif); font-size:24px; text-anchor:middle; fill:var(--body-text-color);
+.fedring .hub-r { font-family:var(--ss-head); font-size:24px; text-anchor:middle; fill:var(--body-text-color);
   font-variant-numeric: lining-nums tabular-nums; }
 .fedring .hub-of { font-family:var(--font-mono); font-size:10px; text-anchor:middle; fill:var(--body-text-color-subdued); }
 @media (max-width: 640px) { .status.has-ring { grid-template-columns:1fr; justify-items:center; }
@@ -2245,12 +2302,15 @@ button:active { transform: scale(.98); }
 .kpi-run-dot { width:8px; height:8px; border-radius:50%; display:inline-block; }
 .kpi-grid.four { grid-template-columns: repeat(4, minmax(0,1fr)); }
 @media (max-width: 900px) { .kpi-grid, .kpi-grid.four { grid-template-columns: repeat(2, minmax(0,1fr)); } }
-.kpi { border-radius:12px; padding:12px 16px; border:1px solid var(--border-color-primary);
+.kpi { border-radius:10px; padding:12px 16px; border-style:solid !important; border-width:1px 1px 1px 4px !important;
+  border-color:var(--ss-kline) var(--ss-kline) var(--ss-kline) var(--ss-k, var(--ss-k0)) !important;
   background: var(--block-background-fill); }
-.kpi-label { font-size:12px; color:var(--body-text-color-subdued); }
-.kpi-value { font-family:var(--ss-serif); font-size:30px; font-weight:400; line-height:1.15; margin-top:4px;
+.kpi.a0 { --ss-k:var(--ss-k0); } .kpi.a1 { --ss-k:var(--ss-k1); } .kpi.a2 { --ss-k:var(--ss-k2); }
+.kpi.a3 { --ss-k:var(--ss-k3); } .kpi.a4 { --ss-k:var(--ss-k4); } .kpi.a5 { --ss-k:var(--ss-k5); }
+.kpi-label { font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.04em;
+  color:var(--body-text-color-subdued); }
+.kpi-value { font-family:var(--font-mono); font-size:26px; font-weight:700; line-height:1.15; margin-top:6px;
   letter-spacing:-.01em; font-variant-numeric: lining-nums tabular-nums; }
-.kpi.a1 .kpi-value { color:var(--ss-a); }
 .kpi-value span { font-size:14px; margin-left:2px; color:var(--body-text-color-subdued); }
 .kpi-sub { font-size:12px; color:var(--body-text-color-subdued); min-height:16px; margin-top:4px; }
 
@@ -2269,7 +2329,7 @@ figure.specimen, figure.timeline { margin:12px 0 0; }
 .specimen .legend i { width:10px; height:10px; border-radius:2px; display:inline-block; }
 .specimen .legend em { font-style:normal; font-family:var(--font-mono); color:var(--body-text-color-subdued); }
 figure figcaption { margin-top:12px; font-size:13px; color:var(--body-text-color-subdued); }
-figure figcaption b { font-family:var(--ss-serif); font-weight:500; color:var(--body-text-color); margin-right:4px; }
+figure figcaption b { font-family:var(--ss-head); font-weight:700; color:var(--body-text-color); margin-right:4px; }
 .timeline { padding:16px 20px; border:1px solid var(--border-color-primary); border-radius:12px;
   background:var(--block-background-fill); margin-bottom:12px !important; }
 .timeline .axis { stroke:var(--body-text-color); opacity:.35; }
@@ -2281,12 +2341,12 @@ figure figcaption b { font-family:var(--ss-serif); font-weight:500; color:var(--
 .timeline .lead { stroke:var(--border-color-primary); }
 .timeline .pt { fill:var(--body-text-color); }
 .timeline .pt.feat { fill:var(--ss-a); stroke:var(--block-background-fill); stroke-width:2; }
-.timeline .nm { font-family:var(--ss-serif); font-size:17px; fill:var(--body-text-color); }
+.timeline .nm { font-family:var(--ss-head); font-size:17px; fill:var(--body-text-color); }
 .timeline .nm.feat { fill:var(--ss-a); }
 .timeline .vn { font-family:var(--font-mono); font-size:10px; fill:var(--body-text-color-subdued); }
 
 /* guide */
-.guide h2 { font-family:var(--ss-serif); font-size:24px !important; font-weight:500 !important;
+.guide h2 { font-family:var(--ss-head); font-size:22px !important; font-weight:700 !important;
   margin:28px 0 12px !important; }
 .steps { display:grid; grid-template-columns: repeat(auto-fill, minmax(260px,1fr)); gap:8px; }
 .step { display:flex; gap:12px; border-radius:12px; padding:12px 16px; border:1px solid var(--border-color-primary);
@@ -2301,7 +2361,7 @@ figure figcaption b { font-family:var(--ss-serif); font-weight:500; color:var(--
 .param-group { border-radius:12px !important; }
 /* run details */
 .details .dhead { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin:4px 0 12px; }
-.details h3 { margin:0 !important; font-family:var(--ss-serif); font-size:20px !important; font-weight:500 !important;
+.details h3 { margin:0 !important; font-family:var(--ss-head); font-size:19px !important; font-weight:700 !important;
   word-break:break-all; }
 .badge { font-size:12px; font-weight:500; padding:2px 8px; border-radius:6px; white-space:nowrap;
   border:1px solid var(--border-color-primary); }
@@ -2355,7 +2415,7 @@ def gpu_usage() -> str:
 
 
 def _section(n: str, title: str, hint: str = "") -> str:
-    return (f'<div class="sec-title"><div class="n">§{n}</div><b>{title}</b>'
+    return (f'<div class="sec-title"><div class="n">{n}</div><b>{title}</b>'
             + (f'<span class="muted">{hint}</span>' if hint else "") + "</div>")
 
 
@@ -2383,16 +2443,16 @@ def build_app():
                 with gr.Row(equal_height=False):
                     # ---------------------------------------- left: configuration
                     with gr.Column(scale=5, min_width=380):
-                        with gr.Group(elem_classes="panel"):
+                        with gr.Group(elem_classes=["panel", "p1"]):
                             gr.HTML(_section("1", "Scenario", "loads the thesis settings"))
                             preset = gr.Radio(preset_choices(presets), value=start_preset, show_label=False,
                                               elem_classes="cards", container=False)
-                        with gr.Group(elem_classes="panel"):
+                        with gr.Group(elem_classes=["panel", "p2"]):
                             gr.HTML(_section("2", "Algorithms", "tick several to compare them"))
                             algos = gr.CheckboxGroup(algo_choices(), value=start_algos, show_label=False,
                                                      elem_classes=["cards", "algos"], container=False)
                             algo_info = gr.HTML(render_algo_cards(start_algos))
-                        with gr.Group(elem_classes="panel"):
+                        with gr.Group(elem_classes=["panel", "p3"]):
                             gr.HTML(_section("3", "Key settings"))
                             labeled_ratio = gr.Slider(0.01, 1.0, value=v["data.labeled_ratio"], step=0.01,
                                                       label="Labeled data per client",
@@ -2551,15 +2611,15 @@ def build_app():
 
                     # ---------------------------------------- right: dashboard
                     with gr.Column(scale=7, min_width=480):
-                        with gr.Row():
-                            run_btn = gr.Button("Launch", variant="primary", elem_classes="launch", scale=3)
-                            queue_btn = gr.Button("Add to queue", scale=1)
-                            pause_btn = gr.Button("Pause", scale=1)
+                        with gr.Row(elem_classes="runbar"):
+                            run_btn = gr.Button("▶  Launch", variant="primary", elem_classes="launch", scale=3)
+                            queue_btn = gr.Button("+ Add to queue", scale=1)
+                            pause_btn = gr.Button("Pause", scale=1, elem_classes="gap-l")
                             resume_btn = gr.Button("Resume", scale=1)
-                            stop_btn = gr.Button("Stop", variant="stop", scale=1)
-                            preview_btn = gr.Button("Preview split", scale=1)
-                            speed_btn = gr.Button("Speed check", scale=1)
-                            save_btn = gr.Button("Save preset", scale=1)
+                            stop_btn = gr.Button("■  Stop", variant="stop", elem_classes="stop", scale=1)
+                            preview_btn = gr.Button("Preview split", scale=1, elem_classes=["tool", "t1"])
+                            speed_btn = gr.Button("Speed check", scale=1, elem_classes=["tool", "t2"])
+                            save_btn = gr.Button("Save preset", scale=1, elem_classes=["tool", "t3"])
                         with gr.Group(visible=False) as resume_box:
                             gr.Markdown("**Resume** — paused runs continue after their last saved round "
                                         "(checkpoint); queued runs that never started begin at round 1. "
