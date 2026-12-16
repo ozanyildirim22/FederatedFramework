@@ -40,13 +40,26 @@ class FedLabelFlute(Strategy):
     skipped. FLUTE never clears the gradient between these steps, so every step also applies all
     earlier gradients of the round (``accumulate_grad``; the same as SGD with momentum 1).
 
-    **Server.** The two models are averaged over the clients separately, then with each other:
+    **Server**, ``merge: mean`` (FLUTE). The two models are averaged over the clients separately,
+    then with each other:
 
         W_{t+1} = 1/2 * mean_k(w_L,k) + 1/2 * sum_k(n_k * w_U,k) / sum_k(n_k)
 
     with ``n_k`` = pseudo-labels the client used this round (1 if none). BatchNorm statistics are
-    averaged the same way. ``server.params.weight_by`` therefore has no effect. During the burn-in
-    ``w_U`` = ``W_t``, so a round moves the model by half the supervised update.
+    averaged the same way. During the burn-in ``w_U`` = ``W_t``, so a round moves the model by half
+    the supervised update.
+
+    **Server**, ``merge: sum`` (ICCV 2023 paper, Algorithm 1). Each client's two updates are added, and
+    the sum has one weight:
+
+        W_{t+1} = W_t + sum_k(r_k * (dw_L,k + dw_U,k)) / sum_k(r_k)
+
+    with ``r_k`` = labeled samples of the client + pseudo-labels it used this round. BatchNorm
+    statistics are not added (a running variance could become negative): they take the mean of the
+    two updates, or ``dw_L`` alone if ``w_U`` was not trained. During the burn-in a round applies the
+    full supervised update. Everything on the client is the same as with ``mean``.
+
+    Either way the strategy computes the step itself, so ``server.params.weight_by`` has no effect.
 
     FLUTE's other settings belong to the config, see ``configs/cifar10_fedlabel_flute.yaml``.
 
@@ -61,13 +74,14 @@ class FedLabelFlute(Strategy):
     burn_in          first rounds without unlabeled training (``burnout_round``).
     accumulate_grad  True = as FLUTE; False = clear the gradient every step (normal SGD).
                      With True, ``strategy.momentum`` applies to stage 1 only.
+    merge            how the server combines w_L and w_U: ``mean`` = as FLUTE, ``sum`` = as the paper.
     """
 
     needs_global_model = True
 
     def __init__(self, cfg, num_classes, beta: float = 0.3, lambda_kl: float = 0.05, lambda_u: float = 1.0,
                  l2_lambda: float = 10.0, sup_steps: int = 30, unsup_steps: int = 10, burn_in: int = 50,
-                 accumulate_grad: bool = True, **params):
+                 accumulate_grad: bool = True, merge: str = "mean", **params):
         super().__init__(cfg, num_classes, **params)
         self.beta, self.lambda_kl, self.lambda_u = float(beta), float(lambda_kl), float(lambda_u)
         self.l2_lambda = float(l2_lambda)
@@ -75,6 +89,9 @@ class FedLabelFlute(Strategy):
         self.accumulate_grad = bool(accumulate_grad)
         if self.accumulate_grad and cfg.optimizer != "sgd":
             raise ValueError("fedlabel_flute: accumulate_grad needs strategy.optimizer: sgd")
+        if merge not in ("mean", "sum"):
+            raise ValueError(f"fedlabel_flute: unknown merge '{merge}' (mean | sum)")
+        self.merge = merge
         self.local_model: Optional[torch.nn.Module] = None
         self._stage2 = False
         self._reset_sums()
@@ -85,16 +102,21 @@ class FedLabelFlute(Strategy):
         self._sum_l: Dict[str, torch.Tensor] = {}
         self._sum_u: Dict[str, torch.Tensor] = {}
         self._clients, self._weight_u = 0, 0.0
+        self._sum_both: Dict[str, torch.Tensor] = {}         # merge: sum
+        self._weight_both = 0.0
 
     def on_server_round_start(self, server, selected, rnd: int) -> None:
         super().on_server_round_start(server, selected, rnd)
         self._reset_sums()
 
     def on_server_round_end(self, server, updates, global_state, rnd: int) -> None:
-        """Give every upload the separately averaged step, so the aggregator's weighted mean of
+        """Give every upload the merged step, so the aggregator's weighted mean of
         them is exactly that step, whatever its weights are."""
-        step = {k: (0.5 * s / self._clients + 0.5 * self._sum_u[k] / self._weight_u).cpu()
-                for k, s in self._sum_l.items()}
+        if self.merge == "sum":
+            step = {k: (s / self._weight_both).cpu() for k, s in self._sum_both.items()}
+        else:
+            step = {k: (0.5 * s / self._clients + 0.5 * self._sum_u[k] / self._weight_u).cpu()
+                    for k, s in self._sum_l.items()}
         for u in updates:
             u.delta = step
         self._reset_sums()
@@ -179,17 +201,13 @@ class FedLabelFlute(Strategy):
 
         # Upload: both models (here: added to the server's running sums)
         used_u = float(sums.pop("_used_unlabeled", 0.0))
-        n_k = max(1.0, used_u)
-        merged = dict(start)
-        for k, v0 in start.items():
-            if v0.is_floating_point():
-                d_l, d_u = after_l[k] - v0, after_u[k] - v0
-                self._sum_l[k] = self._sum_l.get(k, 0.0) + d_l
-                self._sum_u[k] = self._sum_u.get(k, 0.0) + n_k * d_u
-                merged[k] = v0 + 0.5 * (d_l + d_u)
-        self._clients += 1
-        self._weight_u += n_k
-        self.aggregation_weight = n_k
+        if self.merge == "sum":
+            weight = max(1.0, float(client.data.num_labeled) + used_u)
+            merged = self._add_sum(model, start, after_l, after_u, weight, trained_u=used_u > 0)
+        else:
+            weight = max(1.0, used_u)
+            merged = self._add_mean(start, after_l, after_u, weight)
+        self.aggregation_weight = weight
         model.load_state_dict(merged)
         self.on_round_end(model, client)
         self.global_model, self.local_model, self._global_params = None, None, None
@@ -200,3 +218,32 @@ class FedLabelFlute(Strategy):
                            + self.lambda_kl * metrics.get("loss_kl", 0.0)
                            + self.l2_lambda * metrics.get("loss_l2", 0.0))
         return metrics
+
+    def _add_mean(self, start, after_l, after_u, n_k: float) -> Dict[str, torch.Tensor]:
+        """``merge: mean``: add the client's two updates to their separate sums."""
+        merged = dict(start)
+        for k, v0 in start.items():
+            if v0.is_floating_point():
+                d_l, d_u = after_l[k] - v0, after_u[k] - v0
+                self._sum_l[k] = self._sum_l.get(k, 0.0) + d_l
+                self._sum_u[k] = self._sum_u.get(k, 0.0) + n_k * d_u
+                merged[k] = v0 + 0.5 * (d_l + d_u)
+        self._clients += 1
+        self._weight_u += n_k
+        return merged
+
+    def _add_sum(self, model, start, after_l, after_u, r_k: float, trained_u: bool) -> Dict[str, torch.Tensor]:
+        """``merge: sum``: add ``r_k * (dw_L + dw_U)``; BatchNorm statistics are averaged instead."""
+        params = {k for k, _ in model.named_parameters()}
+        merged = dict(start)
+        for k, v0 in start.items():
+            if v0.is_floating_point():
+                d_l, d_u = after_l[k] - v0, after_u[k] - v0
+                if k in params:
+                    d = d_l + d_u
+                else:
+                    d = 0.5 * (d_l + d_u) if trained_u else d_l
+                self._sum_both[k] = self._sum_both.get(k, 0.0) + r_k * d
+                merged[k] = v0 + d
+        self._weight_both += r_k
+        return merged

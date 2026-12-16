@@ -143,6 +143,80 @@ def test_server_averages_the_two_models_separately(tmp_path, aggregator):
             assert torch.allclose(v, 0.5 * mean_l + 0.5 * mean_u, atol=1e-5), k
 
 
+def _round_with_stage_states(exp):
+    """Run round 1; return W_0 and the model after every local stage, with its pseudo-label count."""
+    s, states, orig = exp.strategy, [], exp.strategy.optimize
+    w0 = {k: v.clone() for k, v in exp.server.global_state.items()}
+
+    def spy(m, steps, lab_it, unl_it, loss_fn=None, sums=None):
+        out = orig(m, steps, lab_it, unl_it, loss_fn, sums)
+        states.append(({k: v.clone() for k, v in m.state_dict().items()}, float(sums.get("_used_unlabeled", 0))))
+        return out
+    s.optimize = spy
+    exp.run_round(1)
+    return w0, states
+
+
+@pytest.mark.parametrize("aggregator", ["fedavg", "fedmedian"])
+@pytest.mark.parametrize("device", ["cpu", "gpu"])
+def test_merge_sum_adds_the_two_updates_as_in_the_paper(tmp_path, aggregator, device):
+    """W_{t+1} = W_t + sum_k r_k (dw_L + dw_U) / sum_k r_k; BatchNorm statistics take the mean of the two."""
+    exp = Experiment(cfg_for(tmp_path, **{"server.aggregator": aggregator, "strategy.params.beta": 0.25,
+                                          "strategy.lr": 0.1, "strategy.params.sup_steps": 10,
+                                          "data.augment_device": device, "strategy.params.merge": "sum"}),
+                     verbose=False)
+    picked, train = [], exp.strategy.local_train
+    exp.strategy.local_train = lambda m, c, d: (picked.append(c.data.num_labeled), train(m, c, d))[1]
+    w0, states = _round_with_stage_states(exp)
+    sup, unsup = [st for st, _ in states[0::2]], states[1::2]
+    assert len(sup) == len(unsup) == len(picked) == 3
+    r = torch.tensor([n_l + used for n_l, (_, used) in zip(picked, unsup)])
+    assert any(used > 0 for _, used in unsup) and len(set(r.tolist())) > 1        # the weights really differ
+    params = {k for k, _ in exp.server.model.named_parameters()}
+    assert any(k not in params and v.is_floating_point() for k, v in w0.items())   # BatchNorm statistics exist
+    for k, v in exp.server.global_state.items():
+        if v.is_floating_point():
+            step = 0.0
+            for w, a, (b, used) in zip(r / r.sum(), sup, unsup):
+                # a client without any pseudo-label has w_U = W_t: its statistics come from w_L alone
+                scale = 1.0 if k in params or used == 0 else 0.5
+                step = step + w * scale * ((a[k] - w0[k]) + (b[k] - w0[k]))
+            assert torch.allclose(v, w0[k] + step, atol=1e-5), k
+
+
+@pytest.mark.parametrize("over", [{"strategy.params.burn_in": 1}, {"strategy.params.beta": 1.0}])
+def test_merge_sum_without_unlabeled_training_is_the_full_supervised_update(tmp_path, over):
+    """Burn-in, or no pseudo-label kept: plain FedAvg of w_L (``mean`` moves only half as far)."""
+    exp = Experiment(cfg_for(tmp_path, **{"server.client_fraction": 1.0, "strategy.params.merge": "sum", **over}),
+                     verbose=False)
+    n = torch.tensor([float(c.data.num_labeled) for c in exp.clients])
+    order, train = [], exp.strategy.local_train
+    exp.strategy.local_train = lambda m, c, d: (order.append(float(c.data.num_labeled)), train(m, c, d))[1]
+    _, states = _round_with_stage_states(exp)
+    sup = states if "strategy.params.burn_in" in over else states[0::2]
+    assert len(sup) == 4 and sorted(order) == sorted(n.tolist())
+    for k, v in exp.server.global_state.items():
+        if v.is_floating_point():
+            assert torch.allclose(v, sum(w * st[k] for w, (st, _) in zip(order, sup)) / n.sum(), atol=1e-5), k
+
+
+def test_merge_defaults_to_flute_and_rejects_other_values(tmp_path):
+    build = lambda **kw: STRATEGIES.build("fedlabel_flute", StrategyConfig(), 3, **kw)
+    assert build().merge == "mean" and build(merge="sum").merge == "sum"
+    with pytest.raises(ValueError, match="merge"):
+        build(merge="average")
+
+    def final(sub, **over):
+        exp = Experiment(cfg_for(tmp_path / sub, **over), verbose=False)
+        exp.run()
+        return exp.server.global_state
+    default, mean, both = final("a"), final("b", **{"strategy.params.merge": "mean"}), \
+        final("c", **{"strategy.params.merge": "sum"})
+    assert all(torch.equal(default[k], mean[k]) for k in default)
+    assert any(not torch.equal(mean[k], both[k]) for k in mean)
+    assert all((v > 0).all() for k, v in both.items() if k.endswith("running_var"))
+
+
 def test_burn_in_trains_on_labeled_data_only(tmp_path):
     exp = Experiment(cfg_for(tmp_path, **{"strategy.params.burn_in": 1}), verbose=False)
     hist = exp.run()
@@ -165,9 +239,11 @@ def test_no_confident_sample_keeps_the_global_model(tmp_path):
     assert hist[-1]["train_mask_rate"] == 0 and "test_acc" in hist[-1]
 
 
-def test_resume_continues_the_same_run(tmp_path):
+@pytest.mark.parametrize("merge", ["mean", "sum"])
+def test_resume_continues_the_same_run(tmp_path, merge):
     from ssfl.experiment import Experiment as E
-    over = {"server.rounds": 3, "data.freeze_aug": True, "data.augment_device": "gpu", "data.aug_policy": "standard"}
+    over = {"server.rounds": 3, "data.freeze_aug": True, "data.augment_device": "gpu", "data.aug_policy": "standard",
+            "strategy.params.merge": merge}
     full = E(cfg_for(tmp_path / "a", **over), verbose=False)
     full.run()
     part = E(cfg_for(tmp_path / "b", **over), verbose=False, callbacks=[lambda r, rec, e: e.request_pause()])
