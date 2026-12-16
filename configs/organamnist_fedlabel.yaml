@@ -9,21 +9,22 @@ data:
   partitioner: dirichlet
   alpha: 1.0                  # ADD: 1.0 (near-IID) and 0.1 (severe non-IID)
   labeled_ratio: 0.05         # thesis: 0.05 and 0.2
-  batch_size: 32
-  unlabeled_batch_ratio: 7
+  batch_size: 20              # labeled batch (FedLabel reference code: 20)
+  unlabeled_batch_ratio: 1   # unlabeled batch = labeled batch (FedLabel reference code)
 model:
   name: resnet18
   norm: gn
 strategy:
   name: fedlabel
-  local_epochs: 1
+  local_epochs: 1             # used only when local_steps is null
+  local_steps: 15             # tau = tau' = 15 SGD steps per round (FedLabel paper)
   lr: 0.03
   params:                     # FedLabel as in the ADD (Section 3.1, Algorithm 2)
     beta: 0.5                 # pseudo-label confidence threshold (paper appendix A: 0.3-0.5 best)
     lambda0: 1.0              # scale of the global-local consistency weight (lambda_0)
     lambda_u: 1.0             # weight of the pseudo-label cross-entropy
-    sup_epochs: 1             # tau: epochs on labeled data (Step 1)
-    unsup_epochs: 1           # tau': epochs on unlabeled data (Steps 2-3)
+    sup_epochs: 1             # tau: used only without strategy.local_steps / sup_steps
+    unsup_epochs: 1           # tau': used only without strategy.local_steps / unsup_steps
     confidence: variance      # h(.) = variance of the logits
     selection: adaptive       # adaptive | local | global (ablations)
 server:

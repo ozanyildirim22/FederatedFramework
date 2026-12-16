@@ -8,8 +8,8 @@ data:
   partitioner: dirichlet
   alpha: 1.0                  # ADD: 1.0 (near-IID) and 0.1 (severe non-IID)
   labeled_ratio: 0.2          # thesis: 0.2 and 0.5
-  batch_size: 32
-  unlabeled_batch_ratio: 7
+  batch_size: 20              # labeled batch (FedLabel reference code: 20)
+  unlabeled_batch_ratio: 1   # unlabeled batch = labeled batch (FedLabel reference code)
 model:
   name: resnet34                # FedLabel uses ResNet-34 for CIFAR-10 (ResNet-18 for MedMNIST)
   norm: gn
@@ -18,7 +18,7 @@ strategy:
   local_epochs: 1
   # 15 SGD steps per client and round for every method (FedLabel: tau = tau' = 15).
   # One local epoch is only ~3 labeled steps (~100 labeled samples, batch 32) and ~1 unlabeled
-  # step (~400 unlabeled samples, batch 224) here; the paper counts tau in local iterations and
+  # step (~400 unlabeled samples, batch 32) here; the paper counts tau in local iterations and
   # found tau = 5 the worst. local_steps overrides local_epochs and FedLabel's sup/unsup_epochs.
   local_steps: 15
   lr: 0.03

@@ -18,6 +18,7 @@ ssfl/
 │   ├── base.py          #   Training Protocol Interface (epochs, backprop, FedProx term)
 │   ├── algorithms.py    #   Pseudo-Labeling Engines: supervised, pseudolabel, fixmatch, fedlabel
 │   ├── baselines.py     #   fedavg, fedprox (labeled-only FL baselines)
+│   ├── fedavg_flute.py  #   fedavg_flute (Microsoft FLUTE's FedAvg)
 │   ├── fedmatch.py      #   FedMatch (inter-client consistency + sigma/psi decomposition)
 │   └── fedtrinet.py     #   FedTriNet (local / global / combined models + dynamic threshold)
 ├── losses.py            #   Composite Loss Calculator (CE + masked CE + KL consistency)
@@ -103,8 +104,10 @@ h(·) (max-prob, entropy) and strong augmentation on/off, following the paper an
 Like the paper, the main runs use 3 seeds: 146 runs with seed 42 (the presets' seed) first, then 240 for seeds 43 and 44
 (386 in total). The Results tab averages seeds (mean ± std); `seeds: [42]` gives a single pass.
 
-The paper's test protocol (appendix A) is optional: `data.holdout=resplit data.val_ratio=0.05`
-pools all splits and re-divides them 80% train / 5% validation / 15% test. Any run with a
+The paper's test protocol (appendix A) is the default: `data.holdout=resplit data.val_ratio=0.05
+data.test_ratio=0.15` pools all splits and re-divides them 80% train / 5% validation / 15% test.
+`data.holdout=official data.val_ratio=0` uses the datasets' own test sets instead (runs before
+2026-12-11; a resumed run saved before these options existed keeps them). Any run with a
 validation set (`data.val_ratio > 0`) also records `val_*` metrics and the test accuracy at the
 best validation round. Every round records the local training time per client (`client_s`) and
 the server's own time (`server_s`), as in the paper's computation-cost table (Table 7).
@@ -182,7 +185,7 @@ Every run writes `runs/<name>_<timestamp>/` with:
 * `metrics.csv`: per round loss, mask rate, pseudo-label accuracy, test accuracy and time;
 * `summary.json`: status (`running` / `paused` / `finished` / `stopped` / `error`), start time, setup /
   training / total time, seconds per round, best accuracy and its round, final metrics, DataLoader
-  workers, precision, and the environment (GPU, PyTorch, Python, code commit). It is updated after
+  workers, precision, and the environment (GPU, PyTorch, Python, code commit and git branch; a run resumed on another branch records both, e.g. `main → gui-lab-notebook`). It is updated after
   every round, so stopped or interrupted runs keep their timing too;
 * `global_model.pt`: the final global model;
 * `checkpoint.pt` + `checkpoint.json`: only while a run is paused / unfinished (see *Pause and resume*).
@@ -195,10 +198,12 @@ buttons and **Load these settings into Experiment**.
 | Client strategy (`strategy.name`) | Description |
 |---|---|
 | `fedavg` | FedAvg (McMahan et al., 2017) on each client's labeled data. With `data.labeled_ratio=1.0` → fully supervised upper bound. (`supervised` is the same algorithm.) |
+| `fedavg_flute` | FedAvg as in [Microsoft FLUTE](https://github.com/microsoft/msrflute). Differs from `fedavg`: local training is one pass over the client's labeled data, last smaller batch included (`strategy.local_steps` is not used; `desired_max_samples` can stop it earlier); clients are weighted by the labeled samples they trained on, not by their dataset size; momentum is classical, not Nesterov. FLUTE does not send BatchNorm statistics, here they are averaged. |
 | `fedprox` | FedProx (Li et al., 2020): FedAvg + proximal term `mu/2·‖w − W_t‖²` (`mu`, default 0.01). |
 | `fedmatch` | FedMatch (Jeong et al., ICLR 2021): weights `sigma + psi`; `sigma` learns from labeled data, `psi` from unlabeled data. Pseudo-labels come from a vote of the local model and `num_helpers` helper models chosen by the server (nearest neighbours of a model embedding), enforced on the strong view, + inter-client KL consistency and L1/L2 terms on `psi`. Params: `tau`, `lambda_s`, `lambda_iccs`, `lambda_l1`, `lambda_l2`, `num_helpers`, `helper_every`, `decompose`. |
 | `fedtrinet` | FedTriNet (Che et al., 2021): `pretrain_rounds` of FedAvg on labeled data, then three players — the client's previous local model, the global model and a combined model (global shallow layers + local deep layers) — average their softmax outputs to give pseudo-labels. These are kept above a dynamic threshold `theta(t)`: clients upload `max p_G`, the server averages it, and the threshold decays with the paper's schedule (`alpha`=0.93). Params: `pretrain_rounds`, `alpha`, `lambda_u`, `finetune_steps`, `global_layers`, `unsup_view`. |
-| `fedlabel` | FedLabel (Cho et al., ICCV 2023); client algorithm from the `test1` implementation, data from the framework's preprocessing. **Stage 1:** τ steps (`sup_steps`, or `sup_epochs`) of supervised training from W_t give the local model w_L. **Stage 2:** a new model w_U, again from W_t, takes τ′ unlabeled steps (`unsup_steps` / `unsup_epochs`): per sample, the global and local model are scored on the weak view with h(·) (`confidence`: variance of the logits, log K − entropy, or max probability); the global model gives the hard pseudo-label only if strictly more confident (ties → local), kept if its top probability > β (`beta`). w_U trains on the kept samples' strong view only (a step with fewer than two kept samples is skipped): cross-entropy plus, where the other model predicts the same class, λ_k·KL(s̄ ‖ s(w_U)) with λ_k = λ₀·min(1, h(s̄)/h(s*)) (`lambda0`), both averaged over the samples they apply to. **Stage 3:** the client uploads Δw_L + Δw_U for parameters, the mean of the two for BatchNorm statistics; the server weights it by r_k = labeled set size + kept unlabeled samples (`weight_by_used`). `selection: local\|global` and `confidence` give the ablations. |
+| `fedlabel` | FedLabel (Cho et al., ICCV 2023); client algorithm from the `test1` implementation, data from the framework's preprocessing. **Stage 1:** τ steps (`sup_steps`, else `strategy.local_steps`, else `sup_epochs`, else 15) of supervised training from W_t give the local model w_L. **Stage 2:** a new model w_U, again from W_t, takes τ′ unlabeled steps (`unsup_steps` / `unsup_epochs`, same order, default 15): per sample, the global and local model are scored on the weak view with h(·) (`confidence`: variance of the logits, log K − entropy, or max probability); the global model gives the hard pseudo-label only if strictly more confident (ties → local), kept if its top probability > β (`beta`). w_U trains on the kept samples' strong view only (a step with fewer than two kept samples is skipped): cross-entropy plus, where the other model predicts the same class, λ_k·KL(s̄ ‖ s(w_U)) with λ_k = λ₀·min(1, h(s̄)/h(s*)) (`lambda0`), both averaged over the samples they apply to. **Stage 3:** the client uploads Δw_L + Δw_U for parameters, the mean of the two for BatchNorm statistics; the server weights it by r_k = labeled set size + kept unlabeled samples (`weight_by_used`). `selection: local\|global` and `confidence` give the ablations. |
+| `fedlabel_flute` | FedLabel as in [Microsoft FLUTE](https://github.com/microsoft/msrflute), ported from the first author's code before the paper. Differs from `fedlabel`: confidence = variance of the probabilities; KL always towards w_L, on the weak view, with a small weight (`lambda_kl` 0.05); a penalty towards W_t (`l2_lambda`); no unlabeled training in the first `burn_in` rounds; gradients never cleared between unlabeled steps (`accumulate_grad`); the server averages w_L and w_U over the clients separately and then takes the mean of the two. Use it with `configs/cifar10_fedlabel_flute.yaml`, which sets FLUTE's learning rate, batch size, BatchNorm and augmentation; `configs/grids/flute.yaml` compares it with the paper's numbers. |
 | `pseudolabel` | Hard pseudo-labels above threshold `tau` (Lee, 2013). |
 | `fixmatch` | Weak-view pseudo-label enforced on strong view (FedAvg+FixMatch; with `strategy.prox_mu` FedProx+FixMatch). |
 | `uda` | UDA (Xie et al., 2020): sharpened weak-view prediction (T = 0.4, confidence mask 0.8) is the KL target for the strong view (FedAvg+UDA; with `strategy.prox_mu` FedProx+UDA). |
@@ -214,15 +219,21 @@ every implementation choice the paper leaves open.
 | `pathmnist` | 9 | 89,996 / 7,180 (28×28 RGB, val split unused) | cross-silo: 10 clients, C = 1.0, 5% / 20% labels, ResNet-18 |
 
 All presets follow the ADD: Dirichlet α = 1.0 (the grid also runs 0.1), 1,000 rounds, evaluation every
-5 rounds, uniform random labeled/unlabeled split per client, weak view = flip + crop, strong view =
-weak + RandAugment (N = 1, M = 10). `data.cutout=true` adds Cutout, `data.split=stratified` keeps class
-proportions. Horizontal flips are **off for OrganAMNIST**: its classes include left and right
+5 rounds, uniform random labeled/unlabeled split per client. **Augmentation (default
+`data.aug_policy=randaugment_only`)** follows the FedLabel paper, which names only RandAugment (eq. 5):
+no flip and no crop; labeled images and the weak view are the plain images, the strong view is
+RandAugment (N = 1, M = 10) of the plain image. `data.aug_policy=standard` gives the earlier setup
+(weak view = flip + crop, strong view = weak + RandAugment, also used on labeled images), which
+gives much higher accuracy than the paper reports; runs saved before this option existed keep it
+when resumed. `data.freeze_aug=true` makes one weak and one strong view per image and reuses them in
+every round (as FLUTE does). `data.cutout=true` adds Cutout, `data.split=stratified` keeps class
+proportions. With `standard`, horizontal flips are **off for OrganAMNIST**: its classes include left and right
 femur, kidney and lung, and a flipped left kidney would keep the label "left" (`data.hflip=true|false`
 overrides; the run summary records what was used). **PathMNIST uses `data.aug_policy=pathology`**:
 H&E tissue has no orientation and its test set comes from another clinical center, so both views add
 random 90° rotations, the weak view adds light H&E stain jitter and the strong view strong stain jitter
 (Tellez et al. 2019, HED-light 0.05 / HED-strong 0.2), and RandAugment leaves out Solarize, Posterize
-and Equalize. Every other preset uses `data.aug_policy=standard` (unchanged). Every evaluation reports Top-1 accuracy and macro-averaged precision, recall and F1
+and Equalize. Every other preset uses the default `randaugment_only`. Every evaluation reports Top-1 accuracy and macro-averaged precision, recall and F1
 (`test_precision`, `test_recall`, `test_f1`); the Results tab's thesis table also gives the relative
 ratio method / FedAvg (ADD Eq. 7).
 
@@ -282,8 +293,10 @@ for `DATASETS`, `PARTITIONERS` and `MODELS`. See `examples/custom_algorithm.py`.
 ## Performance notes
 
 * One local step processes `batch_size × (1 + 2·unlabeled_batch_ratio)` images
-  (labeled + weak + strong views). With the presets that is 480 images; ResNet-18
-  needs ~1.6 s per step on an RTX 3050 Laptop GPU (≈4 min per cross-silo round).
+  (labeled + weak + strong views). The defaults are `unlabeled_batch_ratio: 1` (unlabeled
+  batch = labeled batch, as in the FedLabel reference code) and `strategy.local_steps: 15`
+  (τ = τ′ = 15 steps per client and round, for every method). Runs before 2026-12-11 used
+  ratio 7 and, on the MedMNIST presets, one local epoch.
 * Faster iteration while developing: `--set model.name=simple_cnn` or
   `data.unlabeled_batch_ratio=3`, fewer `server.rounds`.
 * `data.num_workers` (default `-1` = auto) runs augmentation in background processes.

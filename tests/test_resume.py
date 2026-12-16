@@ -195,3 +195,58 @@ def test_gui_pause_saves_queue_and_resume_continues(tmp_path):
     assert snap["state"] == "done" and [r["status"] for r in snap["plan"]] == ["done", "done"]
     assert len(snap["plan"][0]["history"]) == 3      # earlier rounds shown in the live charts too
     assert len(list(tmp_path.iterdir())) == 2 and not resumable_runs(tmp_path)
+
+
+def test_resumed_run_saved_before_aug_policy_keeps_flip_and_crop(tmp_path):
+    """randaugment_only is the default now; a run folder whose config.yaml has no
+    data.aug_policy (saved before the option existed) trained with flip + crop and keeps it."""
+    import yaml
+    folder = write_queued_run(cfg_for(tmp_path, **{"server.rounds": 1}))
+    raw = yaml.safe_load((folder / "config.yaml").read_text(encoding="utf-8"))
+    assert raw["data"]["aug_policy"] == "randaugment_only"          # new runs: the new default
+    del raw["data"]["aug_policy"]
+    (folder / "config.yaml").write_text(yaml.safe_dump(raw), encoding="utf-8")
+    assert Experiment.resume(folder, verbose=False).cfg.data.aug_policy == "standard"
+    assert Experiment.resume(folder, ["data.aug_policy=randaugment_only"],
+                             verbose=False).cfg.data.aug_policy == "randaugment_only"
+
+
+def test_resumed_run_saved_before_holdout_keeps_the_official_split(tmp_path):
+    """The 80/5/15 re-split is the default now; a run folder whose config.yaml has no
+    data.holdout / data.val_ratio trained on the official split without validation and keeps it."""
+    import yaml
+    folder = write_queued_run(cfg_for(tmp_path, **{"server.rounds": 1}))
+    raw = yaml.safe_load((folder / "config.yaml").read_text(encoding="utf-8"))
+    assert (raw["data"]["holdout"], raw["data"]["val_ratio"], raw["data"]["test_ratio"]) == ("resplit", 0.05, 0.15)
+    del raw["data"]["holdout"], raw["data"]["val_ratio"]
+    (folder / "config.yaml").write_text(yaml.safe_dump(raw), encoding="utf-8")
+    data = Experiment.resume(folder, verbose=False).cfg.data
+    assert (data.holdout, data.val_ratio) == ("official", 0.0)
+    data = Experiment.resume(folder, ["data.holdout=resplit", "data.val_ratio=0.05"], verbose=False).cfg.data
+    assert (data.holdout, data.val_ratio) == ("resplit", 0.05)
+
+
+def test_run_records_its_branch_and_a_branch_change_on_resume(tmp_path, monkeypatch, capsys):
+    """summary.json -> environment.branch; resuming on another branch keeps both."""
+    import ssfl.runinfo as runinfo
+    from ssfl.gui import leaderboard, load_run
+    monkeypatch.setattr(runinfo, "code_branch", lambda: "branch-a")
+    exp = Experiment(cfg_for(tmp_path, **{"server.rounds": 3}), verbose=True)
+    exp.callbacks.append(pause_at(1))
+    exp.run()
+    summ = json.loads((exp.out_dir / "summary.json").read_text())
+    assert summ["environment"]["branch"] == "branch-a"
+    assert "on branch branch-a" in capsys.readouterr().out
+    monkeypatch.setattr(runinfo, "code_branch", lambda: "branch-b")
+    again = Experiment.resume(exp.out_dir, verbose=True)
+    again.run()
+    assert "started on branch branch-a" in capsys.readouterr().out
+    summ = json.loads((exp.out_dir / "summary.json").read_text())
+    assert summ["environment"]["branch"] == "branch-a → branch-b"
+    board = leaderboard([load_run(exp.out_dir)])
+    assert board.loc[0, "branch"] == "branch-a → branch-b"
+
+
+def test_code_branch_reads_git():
+    from ssfl.runinfo import code_branch
+    assert code_branch() not in ("", None)

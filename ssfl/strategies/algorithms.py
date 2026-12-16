@@ -13,6 +13,9 @@ from ..losses import masked_ce, supervised_ce
 from ..registry import STRATEGIES
 from .base import Strategy, round_batches
 
+#: FedLabel's tau / tau' (SGD steps per phase) when no steps, local_steps or epochs are set
+DEFAULT_TAU = 15
+
 
 def _forward_cat(model, *xs):
     """Single forward pass over concatenated inputs (keeps BatchNorm statistics
@@ -202,11 +205,13 @@ class FedLabel(Strategy):
     ``max softmax(s*) > beta`` are kept. If fewer than two samples are kept, the step is
     skipped (no update). Otherwise ``w_U`` sees only the kept samples' strong view:
 
-        loss = lambda_u * CE(w_U(strong), y_hat)                    (mean over kept samples)
-             + mean over kept samples with argmax s_bar = y_hat of
-               lambda_k * KL(softmax(s_bar) || softmax(w_U(strong)))
+        loss = 1/b * sum over the b samples of the unlabeled batch of
+               [ lambda_u * CE(w_U(strong), y_hat) * 1(kept)
+                 + lambda_k * KL(softmax(s_bar) || softmax(w_U(strong))) * 1(kept, argmax s_bar = y_hat) ]
 
-    with ``lambda_k = lambda0 * clamp(h(s_bar) / h(s*), 0, 1)``.
+    with ``lambda_k = lambda0 * clamp(h(s_bar) / h(s*), 0, 1)``. This is the paper's eq. (8)-(9):
+    discarded samples add zero but still count in b. ``unsup_reduction: kept`` gives the earlier
+    behaviour: CE averaged over the kept samples only, KL over the agreeing samples only.
 
     **Stage 3 - merging.** Parameters: ``dw = dw_L + dw_U``. Floating-point buffers (BatchNorm
     running statistics): the mean of the two deltas if ``w_U`` was updated, else ``dw_L``.
@@ -218,14 +223,18 @@ class FedLabel(Strategy):
     beta          pseudo-label threshold (strict ``>``).
     lambda0       upper bound of the consistency weight lambda_k.
     lambda_u      weight of the pseudo-label cross-entropy (1 in test1).
-    sup_steps     tau: SGD steps on labeled data. If unset, ``sup_epochs``.
-    unsup_steps   tau': unlabeled batches. If unset, ``unsup_epochs``.
-    sup_epochs    epochs over the labeled data when ``sup_steps`` is unset; default ``strategy.local_epochs``.
-    unsup_epochs  epochs over the unlabeled data when ``unsup_steps`` is unset; default ``strategy.local_epochs``.
-                  ``strategy.local_steps``, if set and no ``*_steps`` is given, gives both phases that many steps.
+    sup_steps     tau: SGD steps on labeled data.
+    unsup_steps   tau': unlabeled batches (SGD steps).
+    sup_epochs    epochs over the labeled data, used when neither ``sup_steps`` nor ``strategy.local_steps`` is set.
+    unsup_epochs  epochs over the unlabeled data, likewise for ``unsup_steps``.
+                  Each phase takes the first of: ``*_steps``, ``strategy.local_steps`` (both phases),
+                  ``*_epochs``, else :data:`DEFAULT_TAU` = 15 steps (tau = tau' = 15, the paper's value;
+                  before 2026-12-11 the fallback was one local epoch).
     weight_by_used  r_k as above; False = the server's ``weight_by`` (dataset size).
     confidence    h(.): ``variance`` | ``entropy`` | ``max_prob`` (see :func:`fedlabel_confidence`).
     selection     ``adaptive`` (FedLabel) | ``local`` | ``global`` (ablations: always one model).
+    unsup_reduction  ``batch`` (paper eq. 8-9, divide by the unlabeled batch size) | ``kept`` (earlier
+                  code: mean over kept / agreeing samples, larger steps when few samples pass beta).
 
     Older parameter names (``tau``, ``lambda_kl``) are still accepted; ``kl_direction``,
     ``local_warmup_steps`` and ``temperature`` are ignored.
@@ -239,7 +248,7 @@ class FedLabel(Strategy):
                  sup_epochs: Optional[int] = None, unsup_epochs: Optional[int] = None,
                  confidence: str = "variance", selection: str = "adaptive",
                  sup_steps: Optional[int] = None, unsup_steps: Optional[int] = None,
-                 weight_by_used: bool = True, **params):
+                 weight_by_used: bool = True, unsup_reduction: str = "batch", **params):
         beta = params.pop("tau", beta)                       # older configs
         lambda0 = params.pop("lambda_kl", lambda0)
         for old in self.retired_params:
@@ -247,6 +256,9 @@ class FedLabel(Strategy):
         super().__init__(cfg, num_classes, **params)
         if selection not in ("adaptive", "local", "global"):
             raise ValueError(f"Unknown selection '{selection}'")
+        if unsup_reduction not in ("batch", "kept"):
+            raise ValueError(f"Unknown unsup_reduction '{unsup_reduction}' (batch | kept)")
+        self.unsup_reduction = unsup_reduction
         fedlabel_confidence(torch.zeros(1, 2), confidence)   # validates the name
         self.beta, self.lambda0, self.lambda_u = float(beta), float(lambda0), float(lambda_u)
         self.sup_epochs, self.unsup_epochs = sup_epochs, unsup_epochs
@@ -263,7 +275,9 @@ class FedLabel(Strategy):
             return int(steps)
         if self.cfg.local_steps:
             return int(self.cfg.local_steps)
-        return int(epochs if epochs is not None else self.cfg.local_epochs) * max(1, len(loader))
+        if epochs is not None:
+            return int(epochs) * max(1, len(loader))
+        return DEFAULT_TAU
 
     def num_steps(self, client) -> int:
         return (self._phase_steps(client.data.labeled, self.sup_epochs, self.sup_steps)
@@ -313,7 +327,10 @@ class FedLabel(Strategy):
 
         pseudo_k, s_bar_k = pseudo[kept], s_bar[kept]
         logits_u = model(u_s[kept]).float()                  # strong view of the kept samples only
-        loss_ce = F.cross_entropy(logits_u, pseudo_k)
+        per_batch = self.unsup_reduction == "batch"
+        b = u_w.size(0)
+        ce_each = F.cross_entropy(logits_u, pseudo_k, reduction="none")
+        loss_ce = ce_each.sum() / b if per_batch else ce_each.mean()
 
         agree = s_bar_k.argmax(dim=-1) == pseudo_k
         loss_kl, lam_mean = zero, zero
@@ -323,7 +340,7 @@ class FedLabel(Strategy):
             ratio = h_bar[kept][agree] / h_sel[kept][agree].clamp_min(1e-6)
             lam = self.lambda0 * ratio.clamp(0.0, 1.0)
             kl_each = F.kl_div(log_p_u, log_p_bar, reduction="none", log_target=True).sum(dim=-1)
-            loss_kl = (lam * kl_each).mean()
+            loss_kl = (lam * kl_each).sum() / b if per_batch else (lam * kl_each).mean()
             lam_mean = lam.mean()
         loss = self.lambda_u * loss_ce + loss_kl
         if not torch.isfinite(loss):
@@ -382,7 +399,7 @@ class FedLabel(Strategy):
 
         # r_k = labeled samples of the client + unlabeled samples that passed the threshold
         used_u = float(sums.pop("_used_unlabeled", 0.0))
-        used_l = float(len(lab.dataset)) if lab is not None else 0.0
+        used_l = float(client.data.num_labeled)
         if self.weight_by_used:
             self.aggregation_weight = max(1.0, used_l + used_u)
         metrics = self.summarize(sums, {"loss_sup": tau, "loss_prox": tau + tau_u, "": tau_u})

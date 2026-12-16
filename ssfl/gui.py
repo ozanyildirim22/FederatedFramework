@@ -36,7 +36,7 @@ import pandas as pd
 import yaml
 
 from .config import ExperimentConfig
-from .runinfo import code_version, default_params  # noqa: F401 - re-exported for plug-ins / tests
+from .runinfo import code_branch, code_version, default_params  # noqa: F401 - re-exported for plug-ins / tests
 from .registry import AGGREGATORS, DATASETS, MODELS, PARTITIONERS, STRATEGIES
 from .strategies.base import COMPILE_MODES, compile_mode
 
@@ -49,6 +49,9 @@ GRID_DIR = CONFIG_DIR / "grids"
 ALGO_INFO: Dict[str, Tuple[str, str, str, str]] = {
     "fedavg": ("FedAvg", "Baseline · AISTATS 2017",
                "Trains on labeled data only; the server averages updates weighted by data size.", "baseline"),
+    "fedavg_flute": ("FedAvg (FLUTE)", "Baseline · Microsoft FLUTE 2022",
+                     "FedAvg as in Microsoft's FLUTE code: one pass over the labeled data per round (Local steps "
+                     "is not used); the server weights clients by the labeled samples they trained on.", "baseline"),
     "fedprox": ("FedProx", "Baseline · MLSys 2020",
                 "FedAvg plus a proximal term μ that keeps local models close to the global model.", "baseline"),
     "fedmatch": ("FedMatch", "SSFL · ICLR 2021",
@@ -61,6 +64,10 @@ ALGO_INFO: Dict[str, Tuple[str, str, str, str]] = {
                  "Supervised local update, then a semi-supervised update from W_t: per sample, the more "
                  "confident of the local and global model gives the pseudo-label; KL to the other model "
                  "where both agree. Uploads Δw_L + Δw_U.", "featured"),
+    "fedlabel_flute": ("FedLabel (FLUTE)", "SSFL · Microsoft FLUTE 2022",
+                       "FedLabel as in Microsoft's FLUTE code, ported from the first author's code before the "
+                       "paper. Averages the supervised and semi-supervised models instead of adding their "
+                       "updates. Use it with the CIFAR-10 (FLUTE) scenario.", "ssl"),
     "fixmatch": ("FixMatch", "SSL baseline · NeurIPS 2020",
                  "Weak-view pseudo-label above τ is enforced on the strong view.", "ssl"),
     "uda": ("UDA", "SSL baseline · NeurIPS 2020",
@@ -70,8 +77,8 @@ ALGO_INFO: Dict[str, Tuple[str, str, str, str]] = {
     "supervised": ("Supervised", "Baseline",
                    "Same as FedAvg on labeled data; with 100% labels it is the upper bound.", "baseline"),
 }
-ALGO_ORDER = ["fedavg", "fedprox", "fedmatch", "fedtrinet", "fedlabel", "fixmatch", "uda", "pseudolabel",
-              "supervised"]
+ALGO_ORDER = ["fedavg", "fedavg_flute", "fedprox", "fedmatch", "fedtrinet", "fedlabel", "fedlabel_flute", "fixmatch",
+              "uda", "pseudolabel", "supervised"]
 
 #: preset file -> (icon, title, subtitle)
 PRESET_INFO = {
@@ -81,6 +88,7 @@ PRESET_INFO = {
     "cifar10_fedlabel.yaml": ("", "CIFAR-10", "Cross-device · 100 clients · ResNet-34"),
     "organamnist_fedlabel_test1.yaml": ("", "OrganAMNIST (test1)", "test1 settings · 3 of 10 clients · fast"),
     "cifar10_fedlabel_test1.yaml": ("", "CIFAR-10 (test1)", "test1 settings · batch 20 · fast"),
+    "cifar10_fedlabel_flute.yaml": ("", "CIFAR-10 (FLUTE)", "Microsoft FLUTE settings · batch 64 · BatchNorm"),
 }
 
 #: parameter -> (help text, choices or None)
@@ -88,13 +96,22 @@ PARAM_HELP: Dict[str, Tuple[str, Optional[List[str]]]] = {
     "tau": ("Confidence threshold to keep a pseudo-label", None),
     "lambda_u": ("Weight of the unlabeled (pseudo-label) loss", None),
     "beta": ("β: confidence threshold to keep a pseudo-label (paper appendix: 0.3–0.5 best)", None),
-    "sup_steps": ("τ: SGD steps on labeled data (Step 1); empty = use sup_epochs", None),
-    "unsup_steps": ("τ′: SGD steps on unlabeled data (Steps 2–3); empty = use unsup_epochs", None),
+    "sup_steps": ("τ: SGD steps on labeled data (Step 1); empty = Local steps, else sup_epochs, "
+                  "else 15", None),
+    "unsup_steps": ("τ′: SGD steps on unlabeled data (Steps 2–3); empty = Local steps, else "
+                    "unsup_epochs, else 15", None),
     "weight_by_used": ("Aggregation weight r_k = samples used this round (paper's Alg. 1)", None),
     "threshold": ("UDA confidence mask: keep if top probability > threshold", None),
+    "lambda_kl": ("Weight of the global–local consistency (KL) loss", None),
+    "l2_lambda": ("Weight of the penalty that keeps the semi-supervised model near the global model", None),
+    "desired_max_samples": ("Stop the local pass after this many labeled samples; empty = use all of them", None),
+    "burn_in": ("First rounds that train on labeled data only", None),
+    "accumulate_grad": ("Keep adding up the gradients over the unlabeled steps, as FLUTE does; off = normal SGD", None),
     "lambda0": ("λ₀: scale of the global–local consistency weight", None),
-    "sup_epochs": ("τ: epochs on labeled data (Step 1); empty = local epochs", None),
-    "unsup_epochs": ("τ′: epochs on unlabeled data (Steps 2–3); empty = local epochs", None),
+    "sup_epochs": ("τ in epochs on labeled data (Step 1), if sup_steps and Local steps are empty; "
+                   "empty = 15 steps", None),
+    "unsup_epochs": ("τ′ in epochs on unlabeled data (Steps 2–3), if unsup_steps and Local steps are "
+                     "empty; empty = 15 steps", None),
     "confidence": ("h(·): variance of the logits (ADD), log K − entropy, or max probability",
                    ["variance", "entropy", "max_prob"]),
     "selection": ("Pseudo-label source: adaptive = FedLabel, local/global = ablations",
@@ -175,6 +192,7 @@ FIELDS = [
     "data.dataset", "data.root", "data.image_size", "data.partitioner", "data.alpha",
     "data.labeled_ratio", "data.batch_size", "data.unlabeled_batch_ratio", "data.num_workers",
     "data.strong_aug", "data.augment_device", "data.randaugment_n", "data.randaugment_m", "data.cutout",
+    "data.strong_bank", "data.freeze_aug",
     "data.split", "data.hflip", "data.aug_policy", "data.holdout", "data.val_ratio", "data.test_ratio",
     "model.name", "model.norm", "model.params",
     "strategy.local_epochs", "strategy.local_steps", "strategy.optimizer",
@@ -186,7 +204,7 @@ FIELDS = [
 ]
 JSON_FIELDS = {"model.params", "server.params"}
 INT_FIELDS = {"seed", "data.image_size", "data.batch_size", "data.unlabeled_batch_ratio",
-              "data.num_workers", "data.randaugment_n", "data.randaugment_m",
+              "data.num_workers", "data.randaugment_n", "data.randaugment_m", "data.strong_bank",
               "strategy.local_epochs", "strategy.local_steps",
               "server.rounds", "server.num_clients", "server.eval_every", "server.checkpoint_every"}
 
@@ -809,12 +827,13 @@ def _run_card(r: Dict[str, Any]) -> str:
     fast = d.augment_device == "gpu" or s.precision != "fp32"
     rows = [("Run", html.escape(r["name"])),
             ("Folder", html.escape(Path(r["out_dir"]).name) if r.get("out_dir") else "—"),
+            ("Code", f"branch {html.escape(code_branch())} · build {html.escape(code_version())}"),
             ("Data", f"{html.escape(d.dataset)} · {100 * d.labeled_ratio:g}% labeled · α {d.alpha:g}"),
             ("Clients", f"{sv.num_clients} · {sv.client_fraction:g} per round"),
             ("Model", f"{html.escape(cfg.model.name)} ({html.escape(cfg.model.norm)})"),
             ("Training", f"lr {s.lr:g} · batch {d.batch_size} · seed {cfg.seed}"
                          + (" · Fast GPU mode" if fast else "")
-                         + (f" · {html.escape(d.aug_policy)} augmentation" if d.aug_policy != "standard" else ""))]
+                         + (f" · {html.escape(d.aug_policy)} augmentation" if d.aug_policy != "randaugment_only" else ""))]
     if params:
         rows.append(("Params", params))
     done = len(hist)
@@ -866,7 +885,8 @@ def render_status(snap) -> str:
                      f'{sum(x["status"] == "done" for x in plan)}/{len(active)} done</span>')
         else:
             head += f'<span class="muted">{html.escape(r["name"])} · run {pos}/{len(active)}</span>'
-    if 0 <= cur < len(plan) and state in ("running", "stopping", "pausing", "paused"):
+    ring = _ring_svg(plan[cur], state) if 0 <= cur < len(plan) else ""
+    if not ring and 0 <= cur < len(plan) and state in ("running", "stopping", "pausing", "paused"):
         rr = plan[cur]
         head += (f'<span class="rd">r <b>{len(rr["history"])}</b> / {rr["cfg"].server.rounds}</span>')
     eta = _eta(snap)
@@ -898,9 +918,78 @@ def render_status(snap) -> str:
             + (f'<span class="rd">r {len(r["history"])}/{r["cfg"].server.rounds}</span>'
                if r["status"] == "running" else "") + _run_card(r) + "</span>"
             for r in active) + "</div>"
-    return (f'<div class="status status-{state}"><div class="status-head">{head}</div>'
+    body = (f'<div class="status-head">{head}</div>'
             f'<div class="bar"><div style="width:{pct:.1f}%"></div></div>'
-            f'<div class="status-foot">{" · ".join(f for f in foot if f)}</div>{chips}</div>')
+            f'<div class="status-foot">{" · ".join(f for f in foot if f)}</div>{chips}')
+    if ring:
+        return (f'<div class="status status-{state} has-ring">{ring}'
+                f'<div class="status-body">{body}</div></div>')
+    return f'<div class="status status-{state}">{body}</div>'
+
+
+# ------------------------------------------------------- federation ring
+#: Replayed client samples per (seed, N, C): the generator and the rounds drawn so far.
+_SAMPLES: Dict[Tuple[int, int, float], Tuple[Any, List[np.ndarray]]] = {}
+_SAMPLES_LOCK = threading.Lock()
+#: Larger federations are not drawn (the dots would overlap on the ring).
+RING_MAX_CLIENTS = 160
+
+
+def sampled_clients(seed: Optional[int], num_clients: int, fraction: float, rounds: int) -> List[np.ndarray]:
+    """The clients the server trains in rounds 1..``rounds``, replayed from its sampler:
+    :meth:`Server.select_clients` is the only user of ``default_rng(cfg.seed)``, one
+    ``choice`` per round, so the same draws give the same clients (resumed runs included,
+    since the checkpoint restores that generator's state). ``seed`` None: not replayable."""
+    if seed is None or rounds <= 0:
+        return []
+    m = max(1, int(round(fraction * num_clients)))
+    key = (int(seed), int(num_clients), float(fraction))
+    with _SAMPLES_LOCK:
+        gen, seq = _SAMPLES.setdefault(key, (np.random.default_rng(seed), []))
+        while len(seq) < rounds:
+            seq.append(np.sort(gen.choice(num_clients, size=m, replace=False)))
+        return seq[:rounds]
+
+
+def _ring_svg(run: Dict[str, Any], state: str) -> str:
+    """The federation as a ring: the server in the middle with the round counter, the N
+    clients around it. The clients training in the shown round are filled in the accent and
+    joined to the server; the others are shaded by how often they have trained so far."""
+    cfg = run["cfg"]
+    n, frac, total = int(cfg.server.num_clients), float(cfg.server.client_fraction), int(cfg.server.rounds)
+    if not 1 < n <= RING_MAX_CLIENTS:
+        return ""
+    done = len(run["history"])
+    live = run["status"] == "running" and state in ("running", "stopping", "pausing") and done < total
+    shown = done + 1 if live else done          # the round in progress is already sampled
+    draws = sampled_clients(cfg.seed, n, frac, shown)
+    picked = set(draws[-1].tolist()) if draws else set()
+    count = np.zeros(n)
+    for d in draws:
+        count[d] += 1
+    top = count.max() or 1
+    size, c, rad = 184, 92.0, 76.0
+    dot = max(2.0, min(6.0, 160.0 / n))
+    pts = [(c + rad * math.cos(-math.pi / 2 + 2 * math.pi * i / n),
+            c + rad * math.sin(-math.pi / 2 + 2 * math.pi * i / n)) for i in range(n)]
+    spokes = "".join(f'<line x1="{c}" y1="{c}" x2="{x:.1f}" y2="{y:.1f}"/>'
+                     for i, (x, y) in enumerate(pts) if i in picked)
+    nodes = []
+    for i, (x, y) in enumerate(pts):
+        if i in picked:
+            nodes.append(f'<circle class="on" cx="{x:.1f}" cy="{y:.1f}" r="{dot + 1:.1f}"><title>client {i}: '
+                         f'training in round {shown}</title></circle>')
+        else:
+            op = 0.14 + 0.5 * count[i] / top
+            nodes.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{dot:.1f}" fill-opacity="{op:.2f}">'
+                         f'<title>client {i}: trained in {int(count[i])} of {shown} rounds</title></circle>')
+    label = f"round {shown} of {total}: {len(picked)} of {n} clients training" if picked else f"{n} clients"
+    return (f'<svg class="fedring" viewBox="0 0 {size} {size}" role="img" aria-label="{label}">'
+            f'<circle class="orbit" cx="{c}" cy="{c}" r="{rad}"/>'
+            f'<g class="spokes">{spokes}</g><g class="nodes">{"".join(nodes)}</g>'
+            f'<circle class="hub" cx="{c}" cy="{c}" r="30"/>'
+            f'<text class="hub-r" x="{c}" y="{c + 2}">{shown}</text>'
+            f'<text class="hub-of" x="{c}" y="{c + 16}">of {total}</text></svg>')
 
 
 def _kpi(label: str, value: str, sub: str = "", accent: str = "") -> str:
@@ -928,6 +1017,24 @@ def render_kpis(snap) -> str:
     return "".join(out)
 
 
+#: Window (in rounds) of the "mean of the last rounds" metric. At low α the test accuracy of
+#: one evaluation swings by ±5-10 points, so a single final / best value is noisy; the mean
+#: over the last 100 rounds is the steadier number to compare runs with.
+TAIL_ROUNDS = 100
+
+
+def tail_stats(rounds, accs, window: int = TAIL_ROUNDS):
+    """Mean and standard deviation (fractions) of the test accuracies evaluated in the last
+    ``window`` rounds (round > last round - window), with the first round of the window and the
+    number of evaluations. ``(None, None, None, 0)`` without evaluations."""
+    pts = [(int(r), float(a)) for r, a in zip(rounds, accs) if a is not None and a == a]
+    if not pts:
+        return None, None, None, 0
+    last = max(r for r, _ in pts)
+    tail = [a for r, a in pts if r > last - window]
+    return float(np.mean(tail)), float(np.std(tail)), min(r for r, _ in pts if r > last - window), len(tail)
+
+
 def _kpi_row(run: Optional[Dict[str, Any]]) -> str:
     hist = run["history"] if run else []
     last_eval = next((r for r in reversed(hist) if "test_acc" in r), None)
@@ -938,13 +1045,19 @@ def _kpi_row(run: Optional[Dict[str, Any]]) -> str:
     if best is not None:
         br = next((int(r["round"]) for r in hist if r.get("test_acc") == best), None)
         best_round = f"at round {br}" if br else ""
+    evals = [r for r in hist if "test_acc" in r]
+    t_mean, t_std, t_from, t_n = tail_stats([r["round"] for r in evals], [r["test_acc"] for r in evals])
+    tail_sub = (f"± {100 * t_std:.1f} · rounds {t_from}–{int(evals[-1]['round'])} ({t_n} evals)"
+                if t_mean is not None else "waiting for evaluation")
+    pl = last.get("train_pl_acc")
     cards = [
         _kpi("Test accuracy", pct(last_eval["test_acc"] if last_eval else None),
              f"round {int(last_eval['round'])}" if last_eval else "waiting for evaluation", "a1"),
-        _kpi("Best accuracy", pct(best), best_round, "a2"),
-        _kpi("Pseudo-label mask", pct(last.get("train_mask_rate")),
-             "share of unlabeled samples used", "a3"),
-        _kpi("Pseudo-label accuracy", pct(last.get("train_pl_acc")), "vs hidden true labels", "a4"),
+        _kpi(f"Mean, last {TAIL_ROUNDS} rounds", pct(t_mean), tail_sub, "a2"),
+        _kpi("Best accuracy", pct(best), best_round, "a3"),
+        _kpi("Pseudo-labels used", pct(last.get("train_mask_rate")),
+             f"{100 * pl:.1f}% correct (vs hidden labels)" if pl is not None and pl == pl
+             else "share of unlabeled samples", "a4"),
         _kpi("Train loss", f"{last['train_loss']:.3f}" if "train_loss" in last else "—",
              f"{last.get('time_s', 0):.1f}s / round" if last else "", "a5"),
     ]
@@ -1201,8 +1314,8 @@ def render_hero() -> str:
              f'<span class="chip">torch {html.escape(info["torch"])}</span>',
              f'<span class="chip">{len(STRATEGIES.names())} algorithms</span>',
              f'<span class="chip">{len(DATASETS.names())} datasets</span>',
-             f'<span class="chip" title="git commit of the running code">build {html.escape(code_version())}'
-             '</span>']
+             f'<span class="chip" title="git branch and commit of the running code">'
+             f'{html.escape(code_branch())} · build {html.escape(code_version())}</span>']
     logo = """<svg viewBox="0 0 32 32" class="logo" aria-hidden="true">
       <g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity=".45">
         <line x1="16" y1="16" x2="6" y2="7"/><line x1="16" y1="16" x2="26" y2="7"/>
@@ -1218,6 +1331,70 @@ def render_hero() -> str:
             f'<div class="chips">{"".join(chips)}</div></div>')
 
 
+def render_timeline() -> str:
+    """The algorithms by year of publication, on two lanes: federated learning above,
+    semi-supervised learning below. FedLabel, the method the thesis studies, in the accent."""
+    lanes = {"fed": [], "ssl": []}
+    for name in [n for n in ALGO_ORDER if n in STRATEGIES]:
+        title, venue, _, kind = ALGO_INFO[name]
+        m = re.search(r"((?:19|20)\d\d)$", venue)
+        if not m:
+            continue
+        lane = "ssl" if venue.startswith("SSL") else "fed"
+        lanes[lane].append((int(m.group(1)), title, venue.split("·")[-1].strip(), kind))
+    years = [y for v in lanes.values() for y, *_ in v]
+    if not years:
+        return ""
+    y0, y1 = min(years) - 0.5, max(years) + 0.5
+    W, left, right = 960.0, 120.0, 24.0
+    xs = lambda y: left + (W - left - right) * (y - y0) / (y1 - y0)     # noqa: E731
+    lane_y = {"fed": 116.0, "ssl": 188.0}
+    axis_y = 152.0
+    out = [f'<line class="axis" x1="{left}" y1="{axis_y}" x2="{W - right}" y2="{axis_y}"/>']
+    for yr in range(int(y0 + 0.5), int(y1 - 0.5) + 1):
+        out.append(f'<line class="tick" x1="{xs(yr):.1f}" y1="{axis_y - 3}" x2="{xs(yr):.1f}" y2="{axis_y + 3}"/>'
+                   f'<text class="yr" x="{xs(yr):.1f}" y="{axis_y + 4}">{yr}</text>')
+    labels = {"fed": "Federated", "ssl": "Semi-supervised"}
+    for lane, items in lanes.items():
+        if not items:
+            continue
+        ly = lane_y[lane]
+        out.append(f'<text class="lane" x="0" y="{ly + 4}">{labels[lane]}</text>'
+                   f'<line class="lane-l" x1="{xs(min(i[0] for i in items)):.1f}" y1="{ly}" '
+                   f'x2="{xs(max(i[0] for i in items)):.1f}" y2="{ly}"/>')
+        by_year: Dict[int, list] = {}
+        for it in items:
+            by_year.setdefault(it[0], []).append(it)
+        ends: List[float] = []                  # right end of the last label on each row
+        up = lane == "fed"
+        for yr in sorted(by_year):
+            group = by_year[yr]
+            for k, (_, title, venue, kind) in enumerate(group):
+                x = xs(yr) + (k - (len(group) - 1) / 2) * 14
+                width = max(8.5 * len(title), 6.2 * len(venue)) + 12
+                flip = x + 6 + width > W - right            # near the right edge: label to the left
+                x0, x1 = (x - 6 - width, x) if flip else (x, x + 6 + width)
+                row = next((r for r, e in enumerate(ends) if x0 > e + 8), len(ends))
+                if row == len(ends):
+                    ends.append(x1)
+                else:
+                    ends[row] = x1
+                ty = ly - 18 - 36 * row if up else ly + 28 + 36 * row
+                tx, anchor = (x - 6, "end") if flip else (x + 6, "start")
+                feat = kind == "featured"
+                out.append(f'<line class="lead" x1="{x:.1f}" y1="{ly + (-6 if up else 6)}" x2="{x:.1f}" '
+                           f'y2="{ty + (6 if up else -16)}"/>'
+                           f'<circle class="pt{" feat" if feat else ""}" cx="{x:.1f}" cy="{ly}" r="{6 if feat else 4}"/>'
+                           f'<text class="nm{" feat" if feat else ""}" x="{tx:.1f}" y="{ty - (12 if up else 0)}" '
+                           f'text-anchor="{anchor}">{html.escape(title)}</text>'
+                           f'<text class="vn" x="{tx:.1f}" y="{ty + (2 if up else 14)}" text-anchor="{anchor}">'
+                           f'{html.escape(venue)}</text>')
+    return (f'<figure class="timeline"><svg viewBox="0 0 {W:.0f} 300" role="img" '
+            f'aria-label="The algorithms by year of publication">{"".join(out)}</svg>'
+            '<figcaption><b>Fig. 2</b> The algorithms in the studio by year of publication: federated '
+            'methods above, semi-supervised methods below</figcaption></figure>')
+
+
 def render_guide() -> str:
     cards = []
     for name in [n for n in ALGO_ORDER if n in STRATEGIES]:
@@ -1225,6 +1402,7 @@ def render_guide() -> str:
         cards.append(f'<div class="algo-card k-{kind}"><div class="algo-top"><b>{title}</b>'
                      f'<span class="tag t-{kind}">{venue}</span></div><div class="algo-desc">{desc}</div>'
                      f'<code>strategy.name: {name}</code></div>')
+    timeline = render_timeline()
     steps = [
         ("1", "Pick a scenario", "A preset loads the thesis settings: dataset, clients, rounds, model."),
         ("2", "Choose algorithms", "Tick one or several; several run in a queue on the same data split."),
@@ -1236,7 +1414,7 @@ def render_guide() -> str:
     step_html = "".join(f'<div class="step"><div class="step-n">{n}</div><div><b>{t}</b><p>{d}</p></div></div>'
                         for n, t, d in steps)
     return (f'<div class="guide"><h2>How it works</h2><div class="steps">{step_html}</div>'
-            f'<h2>Algorithms</h2><div class="algo-grid">{"".join(cards)}</div>'
+            f'<h2>Algorithms</h2>{timeline}<div class="algo-grid">{"".join(cards)}</div>'
             '<h2>Tips</h2><ul class="tips">'
             '<li>On Colab set <b>DataLoader workers</b> to 2 and the output/download folders to Google Drive.</li>'
             '<li>For a fast check use the <b>Quick demo</b> scenario or set the model to <code>simple_cnn</code>.</li>'
@@ -1299,6 +1477,7 @@ def _run_meta(run_dir: Path) -> Dict[str, Any]:
             "planned_rounds": server.get("rounds"),
             "fast": data.get("augment_device") == "gpu" or strat.get("precision") in ("bf16", "fp16"),
             "started": (summ.get("started_at") or "")[:16] or _started_from_name(run_dir.name),
+            "branch": (summ.get("environment") or {}).get("branch") or "—",
             "summary": summ, "config": cfg}
 
 
@@ -1357,6 +1536,8 @@ def load_run(run_dir: Path) -> Optional[Dict[str, Any]]:
     acc = df["test_acc"].dropna() if "test_acc" in df else pd.Series(dtype=float)
     meta["best_acc"] = float(acc.max()) if len(acc) else None
     meta["final_acc"] = float(acc.iloc[-1]) if len(acc) else None
+    meta["tail_acc"], meta["tail_std"], meta["tail_from"], meta["tail_n"] = tail_stats(
+        df.loc[acc.index, "round"], acc) if len(acc) else (None, None, None, 0)
     f1 = df["test_f1"].dropna() if "test_f1" in df else pd.Series(dtype=float)
     meta["best_f1"] = float(f1.max()) if len(f1) else None
     # model selection on the validation set: test accuracy at the best validation round
@@ -1384,18 +1565,21 @@ def _pct(v) -> str:
 
 
 def leaderboard(runs: List[Dict[str, Any]]) -> pd.DataFrame:
-    cols = ["#", "run", "started", "dataset", "labels", "α", "clients", "algorithm", "best acc",
-            "final acc", "best F1", "rounds", "time", "s/round", "status"]
+    cols = ["#", "run", "started", "branch", "dataset", "labels", "α", "clients", "algorithm", "best acc",
+            "final acc", f"mean last {TAIL_ROUNDS}", "best F1", "rounds", "time", "s/round", "status"]
     if not runs:
         return pd.DataFrame(columns=cols)
     df = pd.DataFrame(runs).sort_values("best_acc", ascending=False, na_position="last", kind="mergesort")
     out = pd.DataFrame({
-        "run": df["base"], "started": df["started"], "dataset": df["dataset"],
+        "run": df["base"], "started": df["started"], "branch": df["branch"], "dataset": df["dataset"],
         "labels": df["labels"].map(lambda v: f"{100 * v:g}%" if v is not None and v == v else ""),
         "α": df["alpha"].map(lambda v: f"{v:g}" if v is not None and v == v else ""),
         "clients": [f"{n}×{c:g}" if n and c else (str(n) if n else "") for n, c in zip(df["clients"], df["fraction"])],
         "algorithm": df["variant"] + df["fast"].map(lambda f: " (fast)" if f else ""),
         "best acc": df["best_acc"].map(_pct), "final acc": df["final_acc"].map(_pct),
+        f"mean last {TAIL_ROUNDS}": [f"{_pct(m)} ± {100 * s:.2f}" if m is not None and m == m else "—"
+                                     for m, s in zip(df.get("tail_acc", [None] * len(df)),
+                                                     df.get("tail_std", [None] * len(df)))],
         "best F1": df["best_f1"].map(_pct) if "best_f1" in df else "—",
         "rounds": [f"{r}/{p}" if p else str(r) for r, p in zip(df["rounds"], df["planned_rounds"])],
         "time": df["time_s"].map(lambda v: _fmt_secs(v) if v is not None and v == v else "—"),
@@ -1469,10 +1653,13 @@ def render_run_details(meta: Dict[str, Any], run_dir: Path) -> str:
                    f"at round {best_round}" if best_round else "", "a1")
             + _kpi("Final accuracy", f"{_pct(meta['final_acc'])}<span>%</span>",
                    f"round {meta['rounds']} of {meta['planned_rounds']}", "a2")
+            + _kpi(f"Mean, last {TAIL_ROUNDS} rounds",
+                   f"{_pct(meta.get('tail_acc'))}<span>%</span>",
+                   f"± {100 * meta['tail_std']:.2f} · rounds {meta['tail_from']}–{meta['rounds']} "
+                   f"({meta['tail_n']} evals)" if meta.get("tail_acc") is not None else "", "a3")
             + _kpi("Total time", _fmt_secs(meta["time_s"]) if meta["time_s"] else "—",
-                   f"setup {_fmt_secs(summ['setup_s'])}" if summ.get("setup_s") is not None else "", "a3")
-            + _kpi("Per round", f"{meta['round_s']:.1f}<span>s</span>" if meta["round_s"] else "—",
-                   "training + evaluation", "a4")
+                   (f"{meta['round_s']:.1f} s / round" if meta["round_s"] else "")
+                   + (f" · setup {_fmt_secs(summ['setup_s'])}" if summ.get("setup_s") is not None else ""), "a4")
             + _kpi("Pseudo-labels", f"{_pct(meta['mask'])}<span>%</span>" if meta["mask"] is not None else "—",
                    f"used · {_pct(meta['pl_acc'])}% correct" if meta["pl_acc"] is not None else "used (last round)",
                    "a5") + "</div>")
@@ -1494,6 +1681,9 @@ def render_run_details(meta: Dict[str, Any], run_dir: Path) -> str:
                            ("horizontal flip", {True: "on", False: "off"}.get(summ.get("hflip"), "on (not recorded)")),
                            ("augmentation policy", data.get("aug_policy", "standard")),
                            ("augmentation on", data.get("augment_device", "cpu")),
+                           ("strong views", "one fixed view per image" if data.get("freeze_aug") else
+                            f"precomputed, {data['strong_bank']} per image"
+                            if data.get("strong_bank") else "new every step"),
                            ("DataLoader workers", summ.get("num_workers", data.get("num_workers")))])),
         ("Federation", _rows([("clients N", server.get("num_clients")), ("clients per round C", server.get("client_fraction")),
                                  ("rounds", f"{meta['rounds']} / {server.get('rounds')}"),
@@ -1524,6 +1714,7 @@ def render_run_details(meta: Dict[str, Any], run_dir: Path) -> str:
         ("Environment", _rows([("GPU", f"{env['gpu']} · {env.get('gpu_memory_gb', '?')} GB" if env.get("gpu")
                                    else env.get("device", "not recorded")),
                                   ("PyTorch", env.get("torch")), ("Python", env.get("python")),
+                                  ("branch", env.get("branch") or "not recorded"),
                                   ("SSFL build", env.get("code")), ("system", env.get("platform")),
                                   ("folder", str(run_dir))])),
     ]
@@ -1592,17 +1783,24 @@ def detail_frames(run_dir: Path) -> Tuple[pd.DataFrame, pd.DataFrame]:
 
 THESIS_VALUES = {"acc": "Best test accuracy (%)", "f1": "Best macro F1 (%)",
                  "val": "Test accuracy at the best validation round (%)",
-                 "ratio": "Relative accuracy ratio (method / FedAvg, same setting)"}
-THESIS_COLUMN = {"acc": "best_acc", "f1": "best_f1", "val": "test_at_val", "ratio": "best_acc"}
+                 "tail": f"Mean test accuracy over the last {TAIL_ROUNDS} rounds (%)",
+                 "ratio": "Relative accuracy ratio (method / FedAvg, same setting; best accuracy)",
+                 "ratio_tail": f"Relative accuracy ratio (method / FedAvg, same setting; mean of the last "
+                               f"{TAIL_ROUNDS} rounds)"}
+THESIS_COLUMN = {"acc": "best_acc", "f1": "best_f1", "val": "test_at_val", "tail": "tail_acc",
+                 "ratio": "best_acc", "ratio_tail": "tail_acc"}
+RATIO_VALUES = ("ratio", "ratio_tail")
 
 
 def thesis_table(runs: List[Dict[str, Any]], value: str = "acc") -> pd.DataFrame:
     """Rows = algorithm (variant), columns = dataset · labels · α.
 
     ``value``: ``acc`` best test accuracy (%), ``f1`` best macro F1 (%), ``val`` test accuracy
-    at the round with the best validation accuracy (runs with ``data.val_ratio > 0``), ``ratio``
-    best accuracy divided by FedAvg's best accuracy in the same column (the ADD's Eq. 7; FedAvg
-    trained on the same labeled data, i.e. the low baseline). Only finished runs count; for
+    at the round with the best validation accuracy (runs with ``data.val_ratio > 0``), ``tail``
+    mean test accuracy over the last :data:`TAIL_ROUNDS` rounds (%), ``ratio`` best accuracy
+    divided by FedAvg's best accuracy in the same column (the ADD's Eq. 7; FedAvg trained on the
+    same labeled data, i.e. the low baseline), ``ratio_tail`` the same ratio of the last-rounds
+    means (less noisy at low alpha). Only finished runs count; for
     repeated runs of the same name the most recent one is used.
 
     Runs that differ only in the seed (grid ``seeds``) are averaged, as in the FedLabel paper:
@@ -1635,7 +1833,7 @@ def thesis_table(runs: List[Dict[str, Any]], value: str = "acc") -> pd.DataFrame
     piv = cells.mean().unstack("setting")
     std = cells.std(ddof=0).unstack("setting").reindex_like(piv)
     n = cells.count().unstack("setting").reindex_like(piv)
-    if value == "ratio":
+    if value in RATIO_VALUES:
         base = piv.loc["FedAvg"] if "FedAvg" in piv.index else None
         piv = piv / base if base is not None else piv * float("nan")
         std = std * float("nan")
@@ -1643,7 +1841,7 @@ def thesis_table(runs: List[Dict[str, Any]], value: str = "acc") -> pd.DataFrame
         piv, std = piv * 100, std * 100
     order = [algo_label(a) for a in ALGO_ORDER]
     idx = sorted(piv.index, key=lambda v: (order.index(v.split(" (")[0]) if v.split(" (")[0] in order else 99, v))
-    digits = 3 if value == "ratio" else 2
+    digits = 3 if value in RATIO_VALUES else 2
 
     def tidy(t):
         t = t.reindex(idx).round(digits).reset_index().rename(columns={"variant": "algorithm"})
@@ -1771,6 +1969,80 @@ def partition_frame(manager, max_clients: int = 40) -> pd.DataFrame:
         {"client": "str", "samples": "int64", "class": "str"})
 
 
+#: Class names of the built-in datasets (MedMNIST's own label table, CIFAR-10's order).
+CLASS_NAMES: Dict[str, List[str]] = {
+    "cifar10": ["airplane", "automobile", "bird", "cat", "deer", "dog", "frog", "horse", "ship", "truck"],
+    "organamnist": ["bladder", "femur-left", "femur-right", "heart", "kidney-left", "kidney-right", "liver",
+                    "lung-left", "lung-right", "pancreas", "spleen"],
+    "pathmnist": ["adipose", "background", "debris", "lymphocytes", "mucus", "smooth muscle",
+                  "normal colon mucosa", "cancer-associated stroma", "colorectal adenocarcinoma epithelium"],
+}
+#: Class colours of the split figure: muted and distinct; the teal accent is left out.
+CLASS_COLORS = ["#3f6f8f", "#b4833c", "#a8574f", "#6f8f5a", "#8a6fa3", "#4d8b9a", "#c29a5b", "#7a5c4f",
+                "#5b7fa6", "#9b6b8e", "#8f8a4e", "#b07a5a"]
+#: Clients drawn in the split figure.
+SPECIMEN_MAX_CLIENTS = 100
+
+
+def _nice_step(top: float, ticks: int = 4) -> float:
+    raw = max(top, 1) / ticks
+    mag = 10 ** math.floor(math.log10(raw))
+    return next(m * mag for m in (1, 2, 2.5, 5, 10) if m * mag >= raw)
+
+
+def partition_specimen(manager, dataset: str = "", alpha: Optional[float] = None) -> str:
+    """The split as a specimen plate: one column per client, as tall as its share of the
+    data, stacked by class, so the non-IID skew reads at a glance. Hover a band for counts."""
+    n_cls = manager.num_classes
+    parts = manager.partitions[:SPECIMEN_MAX_CLIENTS]
+    counts = np.array([np.bincount(manager.train.labels[p], minlength=n_cls) for p in parts])
+    names = CLASS_NAMES.get(dataset, [])
+    names = names if len(names) == n_cls else [f"class {c}" for c in range(n_cls)]
+    W, H, left, right, top, bottom = 640.0, 300.0, 44.0, 4.0, 8.0, 24.0   # about the panel's size: text stays 1:1
+    pw, ph = W - left - right, H - top - bottom
+    n = len(parts)
+    pitch = pw / max(n, 1)
+    bw = max(1.0, pitch * (0.72 if n <= 40 else 0.8))
+    vmax = counts.sum(1).max() or 1
+    step = _nice_step(vmax)
+    ymax = step * math.ceil(vmax / step)
+    base = top + ph
+    grid = []
+    for k in range(0, int(ymax / step) + 1):
+        y = base - ph * k * step / ymax
+        grid.append(f'<line class="g" x1="{left}" y1="{y:.1f}" x2="{W - right}" y2="{y:.1f}"/>'
+                    f'<text class="yl" x="{left - 8}" y="{y + 3:.1f}">{int(k * step):,}</text>')
+    cols, every = [], max(1, math.ceil(n / 10))
+    for i, row in enumerate(counts):
+        x = left + i * pitch + (pitch - bw) / 2
+        y = base
+        segs = []
+        for c in range(n_cls):
+            if not row[c]:
+                continue
+            h = ph * row[c] / ymax
+            y -= h
+            segs.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{bw:.1f}" height="{h:.1f}" '
+                        f'fill="{CLASS_COLORS[c % len(CLASS_COLORS)]}"><title>C{i:02d} · '
+                        f'{html.escape(names[c])}: {int(row[c]):,} of {int(row.sum()):,} samples</title></rect>')
+        cols.append("".join(segs))
+        if i % every == 0:
+            cols.append(f'<text class="xl" x="{x + bw / 2:.1f}" y="{H - 10}">C{i:02d}</text>')
+    share = counts.sum(0) / max(counts.sum(), 1)
+    legend = "".join(f'<span><i style="background:{CLASS_COLORS[c % len(CLASS_COLORS)]}"></i>'
+                     f'{html.escape(names[c])}<em>{100 * share[c]:.0f}%</em></span>' for c in range(n_cls))
+    total_clients = len(manager.partitions)
+    cap = [f"{total_clients} clients" + (f", first {n} drawn" if total_clients > n else "")]
+    if alpha is not None:
+        cap.insert(0, f"Dirichlet α {alpha:g}")
+    return (f'<figure class="specimen"><svg viewBox="0 0 {W:.0f} {H:.0f}" role="img" '
+            f'aria-label="Samples per client, stacked by class">{"".join(grid)}{"".join(cols)}'
+            f'<line class="base" x1="{left}" y1="{base}" x2="{W - right}" y2="{base}"/></svg>'
+            f'<div class="legend">{legend}</div>'
+            f'<figcaption><b>Fig. 1</b> Samples per client, stacked by class · {" · ".join(cap)}</figcaption>'
+            '</figure>')
+
+
 def partition_stats(manager) -> str:
     sizes = np.array([len(p) for p in manager.partitions])
     labs = np.array([len(s[0]) for s in manager.splits])
@@ -1785,23 +2057,38 @@ def partition_stats(manager) -> str:
         _kpi("Classes / client", f"{cls_per_client.mean():.1f}", f"min {cls_per_client.min()} · "
                                                                  f"max {cls_per_client.max()}", "a4"),
     ]
-    note = ""
-    if len(sizes) > 40:
-        note = '<div class="muted small">Chart shows the first 40 clients.</div>'
-    return '<div class="kpi-grid four">' + "".join(cards) + "</div>" + note
+    return '<div class="kpi-grid four">' + "".join(cards) + "</div>"
 
 
 # ------------------------------------------------------------------ app
-THEME_ARGS = dict(primary_hue="teal", secondary_hue="zinc", neutral_hue="zinc", radius_size="md")
-#: Primary buttons: the teal accent on light, an off-white with dark text on dark.
-THEME_SET = dict(button_primary_background_fill="#0f766e", button_primary_background_fill_hover="#115e59",
-                 button_primary_text_color="#ffffff", button_primary_border_color="#0f766e",
-                 button_primary_background_fill_dark="*neutral_100",
-                 button_primary_background_fill_hover_dark="*neutral_200",
-                 button_primary_text_color_dark="*neutral_900", button_primary_border_color_dark="*neutral_100",
+THEME_ARGS = dict(primary_hue="blue", secondary_hue="slate", neutral_hue="slate", radius_size="md")
+#: White page, dark ink; each settings panel has its own tint and the run controls sit on a navy bar.
+#: Dark mode: slate panels with the same accents.
+THEME_SET = dict(body_background_fill="#ffffff", body_background_fill_dark="#0f141c",
+                 background_fill_primary="#ffffff", background_fill_primary_dark="#151b25",
+                 background_fill_secondary="#f8fafc", background_fill_secondary_dark="#1a2230",
+                 block_background_fill="#ffffff", block_background_fill_dark="#151b25",
+                 border_color_primary="#e2e8f0", border_color_primary_dark="#2a3444",
+                 input_background_fill="#ffffff", input_background_fill_dark="#1d2533",
+                 body_text_color="#1a202c", body_text_color_dark="#e8edf4",
+                 body_text_color_subdued="#4a5568", body_text_color_subdued_dark="#a3afc0",
+                 block_label_text_color="#2d3748", block_label_text_color_dark="#cbd5e1",
+                 block_title_text_color="#1a202c", block_title_text_color_dark="#e8edf4",
+                 block_label_text_weight="600", block_title_text_weight="600",
+                 button_primary_background_fill="#1e3a5f", button_primary_background_fill_hover="#16304f",
+                 button_primary_text_color="#ffffff", button_primary_border_color="#1e3a5f",
+                 button_primary_background_fill_dark="#3b82f6",
+                 button_primary_background_fill_hover_dark="#2f6fd8",
+                 button_primary_text_color_dark="#ffffff", button_primary_border_color_dark="#3b82f6",
+                 button_secondary_background_fill="#f1f5f9", button_secondary_background_fill_hover="#e2e8f0",
+                 button_secondary_text_color="#1a202c", button_secondary_border_color="#e2e8f0",
+                 button_cancel_background_fill="#c53030", button_cancel_background_fill_hover="#a82828",
+                 button_cancel_text_color="#ffffff", button_cancel_border_color="#c53030",
+                 slider_color="#1d5fa8", slider_color_dark="#60a5fa",
+                 checkbox_background_color_selected="#6941b8", checkbox_border_color_selected="#6941b8",
                  block_shadow="none", block_shadow_dark="none", shadow_drop="none", shadow_drop_lg="none",
-                 checkbox_label_shadow="none", button_large_text_weight="500",
-                 button_medium_text_weight="500", button_small_text_weight="500")
+                 checkbox_label_shadow="none", button_large_text_weight="600",
+                 button_medium_text_weight="600", button_small_text_weight="600")
 
 
 def make_theme():
@@ -1812,12 +2099,21 @@ def make_theme():
                           ).set(**THEME_SET)
 
 CSS = r"""
-/* SSFL Studio: graphite neutrals from the Gradio theme, one teal accent, mono for figures.
-   Spacing on a 4px grid; radii: controls 8, cards 12. */
-:root { --ss-a:#0f766e; --ss-a-soft:rgba(15,118,110,.08); --ss-ok:#3f7d4e; --ss-warn:#a16207; --ss-err:#b4413b;
-  --ss-line:rgba(24,24,27,.08); --ss-ease:cubic-bezier(.2,0,0,1); }
-.dark { --ss-a:#5fb3a7; --ss-a-soft:rgba(95,179,167,.10); --ss-ok:#7fb48a; --ss-warn:#d4a24c; --ss-err:#e07a72;
-  --ss-line:rgba(250,250,250,.08); }
+/* SSFL Studio: white page, dark ink, sans throughout. Each settings panel has its own tint
+   (scenario blue, algorithms violet, settings amber), the run controls sit on a navy bar and the
+   KPI cards carry a colour stripe on the left. Spacing on a 4px grid; radii: controls 8, cards 12. */
+:root { --ss-head:var(--font); --ss-a:#1d5fa8; --ss-a-soft:rgba(29,95,168,.08); --ss-ok:#2f855a; --ss-warn:#b26a00;
+  --ss-err:#c53030; --ss-line:rgba(15,23,42,.08); --ss-ease:cubic-bezier(.2,0,0,1); --ss-navy:#1e3a5f;
+  --ss-card:#ffffff; --ss-kline:#e2e8f0;
+  --ss-p1:#eaf2fb; --ss-p1-ink:#123f72; --ss-p1-a:#1d5fa8;
+  --ss-p2:#f2edfb; --ss-p2-ink:#43237f; --ss-p2-a:#6941b8;
+  --ss-p3:#fbf3e6; --ss-p3-ink:#7a4800; --ss-p3-a:#b26a00;
+  --ss-k1:#2f54eb; --ss-k2:#0ea5e9; --ss-k3:#16a34a; --ss-k4:#a855f7; --ss-k5:#f59e0b; --ss-k0:#64748b; }
+.dark { --ss-a:#60a5fa; --ss-a-soft:rgba(96,165,250,.12); --ss-ok:#4ade80; --ss-warn:#fbbf24; --ss-err:#f87171;
+  --ss-line:rgba(250,250,250,.08); --ss-navy:#1c2f4d; --ss-card:#1d2533; --ss-kline:#2a3444;
+  --ss-p1:#14233a; --ss-p1-ink:#93c5fd; --ss-p1-a:#3b82f6;
+  --ss-p2:#211a36; --ss-p2-ink:#c4b5fd; --ss-p2-a:#7c5cd6;
+  --ss-p3:#2b2113; --ss-p3-ink:#fcd34d; --ss-p3-a:#f59e0b; }
 .gradio-container { width: 100% !important; max-width: 1480px !important; margin: 0 auto !important; }
 html, body { overflow-x: hidden; }
 footer { display:none !important; }
@@ -1825,16 +2121,19 @@ footer { display:none !important; }
 
 /* header */
 .hero { display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap;
-  padding:8px 0 16px; margin-bottom:8px; border-bottom:1px solid var(--ss-line); }
-.hero-main { display:flex; align-items:center; gap:12px; min-width:0; }
-.hero h1 { margin:0 !important; font-size:20px !important; font-weight:600 !important; letter-spacing:-.01em;
-  line-height:1.2 !important; }
+  padding:12px 0 16px; margin-bottom:4px; }
+.hero-main { display:flex; align-items:center; gap:16px; min-width:0; }
+.hero h1 { margin:0 !important; font-family:var(--ss-head); font-size:30px !important; font-weight:700 !important;
+  letter-spacing:-.015em; line-height:1.1 !important; }
 .hero p { margin:4px 0 0 !important; font-size:13px; line-height:1.4; max-width:600px;
   color:var(--body-text-color-subdued) !important; }
-.logo { width:32px; height:32px; flex:none; color:var(--ss-a); }
-.chips { display:flex; gap:16px; flex-wrap:wrap; font-family:var(--font-mono); font-size:12px;
-  color:var(--body-text-color-subdued); }
-.chip { display:inline-flex; align-items:center; gap:8px; white-space:nowrap; }
+.logo { width:48px; height:48px; flex:none; padding:8px; border-radius:12px; box-sizing:border-box;
+  background:var(--ss-navy); color:#fff; }
+.logo circle { fill:#fff !important; } .logo line { stroke:#fff !important; }
+.chips { display:flex; gap:8px; flex-wrap:wrap; font-family:var(--font-mono); font-size:12px;
+  color:var(--body-text-color); }
+.chip { display:inline-flex; align-items:center; gap:8px; white-space:nowrap; padding:4px 10px; border-radius:999px;
+  background:var(--background-fill-secondary); border:1px solid var(--border-color-primary); }
 @media (max-width: 640px) {
   .hero-main { align-items:flex-start; }
   .chips { gap:8px 16px; }
@@ -1844,25 +2143,41 @@ footer { display:none !important; }
 .led.on { background:var(--ss-ok); }
 
 /* panels and section titles */
-.panel { border-radius:12px !important; }
-.sec-title { display:flex; align-items:baseline; gap:8px; margin:0 0 4px; }
-.sec-title .n { font-family:var(--font-mono); font-size:12px; color:var(--body-text-color-subdued); min-width:12px; }
-.sec-title b { font-size:14px; font-weight:500; }
-.sec-title span.muted { font-size:12px; margin-left:4px; }
+.panel { border-radius:12px !important; border:none !important; padding:4px !important; }
+/* a tinted panel: the Group and every block inside share the tint, cards and inputs stay white */
+.panel.p1 { --ss-p:var(--ss-p1); --ss-p-ink:var(--ss-p1-ink); --ss-p-a:var(--ss-p1-a); }
+.panel.p2 { --ss-p:var(--ss-p2); --ss-p-ink:var(--ss-p2-ink); --ss-p-a:var(--ss-p2-a); }
+.panel.p3 { --ss-p:var(--ss-p3); --ss-p-ink:var(--ss-p3-ink); --ss-p-a:var(--ss-p3-a); }
+.panel.p1, .panel.p2, .panel.p3 { --block-background-fill:var(--ss-p); --background-fill-primary:var(--ss-p);
+  --border-color-primary:transparent; --slider-color:var(--ss-p-a); background:var(--ss-p) !important; }
+.panel.p1 > *, .panel.p2 > *, .panel.p3 > * { background:var(--ss-p) !important; }
+.panel .cards .wrap label, .panel .algo-card { --border-color-primary:#e2e8f0; }
+.dark .panel .cards .wrap label, .dark .panel .algo-card { --border-color-primary:#2a3444; }
+.panel input[type=number], .panel textarea, .panel input[type=text] { background:var(--ss-card) !important; }
+.sec-title { display:flex; align-items:center; gap:10px; margin:4px 0 6px; }
+.sec-title .n { width:24px; height:24px; flex:none; border-radius:7px; display:grid; place-items:center;
+  font-size:12px; font-weight:700; color:#fff; background:var(--ss-p-a, var(--ss-a)); }
+.sec-title b { font-family:var(--ss-head); font-size:17px; font-weight:700; color:var(--ss-p-ink, var(--body-text-color)); }
+.sec-title span.muted { font-size:12px; margin-left:auto; }
 .muted { color:var(--body-text-color-subdued); font-weight:400; margin-left:8px; }
 .small { font-size:12px; margin-top:8px; }
 
 /* scenario + algorithm cards (radio / checkbox groups) */
 .cards .wrap { display:grid !important; grid-template-columns: repeat(auto-fill, minmax(208px, 1fr)); gap:8px; }
 .cards .wrap label { margin:0 !important; padding:12px !important; border-radius:8px !important;
-  border:1px solid var(--border-color-primary) !important; background:var(--block-background-fill) !important;
+  border:1px solid var(--border-color-primary) !important; background:var(--ss-card) !important;
   transition: border-color .15s var(--ss-ease), background-color .15s var(--ss-ease); cursor:pointer;
   min-height:48px; font-weight:400; box-shadow:none !important; }
 .cards .wrap label:hover { border-color: color-mix(in srgb, var(--body-text-color) 28%, transparent) !important; }
-.cards .wrap label.selected, .cards .wrap label:has(input:checked) { border-color:var(--ss-a) !important;
-  background: var(--ss-a-soft) !important; color: var(--body-text-color) !important; box-shadow:none !important; }
+.cards .wrap label.selected, .cards .wrap label:has(input:checked) { border-color:var(--ss-p-a, var(--ss-a)) !important;
+  background: var(--ss-card) !important; color: var(--body-text-color) !important;
+  box-shadow: inset 0 0 0 1px var(--ss-p-a, var(--ss-a)) !important; }
+.algos .wrap label.selected, .algos .wrap label:has(input:checked) { background:var(--ss-p-a, var(--ss-a)) !important;
+  color:#fff !important; }
+.algos .wrap label.selected span, .algos .wrap label:has(input:checked) span { color:#fff !important; font-weight:600; }
 .cards .wrap label:has(input:focus-visible) { outline:2px solid var(--ss-a); outline-offset:2px; }
-.cards .wrap label.selected span, .cards .wrap label:has(input:checked) span { color: var(--body-text-color) !important; }
+.cards:not(.algos) .wrap label.selected span, .cards:not(.algos) .wrap label:has(input:checked) span {
+  color: var(--body-text-color) !important; }
 .cards .wrap label span { line-height:1.4; }
 .algos .wrap { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); }
 
@@ -1872,10 +2187,10 @@ footer { display:none !important; }
 .clear-note { font-size:13px; padding:4px 0; line-height:1.5; }
 .clear-note ul { margin:8px 0 0 20px; }
 .algo-card { border-radius:12px; padding:12px 16px; border:1px solid var(--border-color-primary);
-  background:var(--block-background-fill); }
+  background:var(--ss-card); }
 .algo-card.k-featured { border-color: color-mix(in srgb, var(--ss-a) 40%, transparent); }
 .algo-top { display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:4px; }
-.algo-top b { font-size:14px; font-weight:500; }
+.algo-top b { font-family:var(--ss-head); font-size:16px; font-weight:700; }
 .algo-desc { font-size:13px; line-height:1.5; color:var(--body-text-color-subdued); }
 .algo-card code { display:inline-block; margin-top:8px; font-size:12px; }
 .algo-note { grid-column:1/-1; font-size:12px; color:var(--body-text-color-subdued); }
@@ -1883,8 +2198,24 @@ footer { display:none !important; }
 .t-featured { color:var(--ss-a); }
 .t-custom { color:var(--ss-warn); }
 
-/* buttons: colours come from the theme (accent fill on light, off-white on dark) */
-.launch button, button.launch { font-size:15px !important; font-weight:500 !important; min-height:48px;
+/* run bar: navy strip; Launch white, Stop red, the rest translucent; gaps split start / control / tools */
+.runbar { background:var(--ss-navy) !important; border-radius:12px; padding:10px 12px !important; gap:8px !important;
+  display:grid !important; grid-template-columns: 1.4fr 1.5fr 1fr 1fr 1fr; align-items:stretch; }
+.runbar button { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.runbar > * { min-width:0 !important; }
+@media (max-width: 900px) { .runbar { grid-template-columns: repeat(2, minmax(0,1fr)); } }
+.runbar button { background:rgba(255,255,255,.12) !important; color:#fff !important;
+  border:1px solid rgba(255,255,255,.18) !important; min-height:40px; }
+.runbar button:hover { background:rgba(255,255,255,.2) !important; }
+.runbar button.launch { background:#fff !important; color:var(--ss-navy) !important; border-color:#fff !important; }
+.runbar button.launch:hover { background:#e8eef7 !important; }
+.runbar button.stop { background:#c53030 !important; border-color:#c53030 !important; }
+.runbar button.stop:hover { background:#a82828 !important; }
+.runbar .gap-l { margin-left:10px !important; }
+.runbar .tool { grid-row:2; min-height:36px; font-size:13px !important; }
+.runbar .tool.t1 { grid-column:1; } .runbar .tool.t2 { grid-column:2; } .runbar .tool.t3 { grid-column:3; }
+/* buttons: colours come from the theme */
+.launch button, button.launch { font-size:15px !important; font-weight:700 !important; min-height:44px;
   box-shadow:none !important; }
 button { transition: background-color .15s var(--ss-ease), border-color .15s var(--ss-ease), color .15s var(--ss-ease); }
 button:active { transform: scale(.98); }
@@ -1893,7 +2224,12 @@ button:active { transform: scale(.98); }
 .status { border-radius:12px; padding:16px 20px; border:1px solid var(--border-color-primary);
   background: var(--block-background-fill); }
 .status-head { display:flex; align-items:center; gap:4px; font-size:14px; flex-wrap:wrap; }
-.status-head b { font-weight:500; }
+.status-head b { font-weight:700; }
+.status-running, .status-done { background:color-mix(in srgb, var(--ss-ok) 10%, var(--block-background-fill)) !important;
+  border-color:color-mix(in srgb, var(--ss-ok) 35%, transparent) !important; }
+.status-error { border-color:var(--ss-err) !important; }
+.status-paused, .status-stopped, .status-pausing, .status-stopping {
+  background:color-mix(in srgb, var(--ss-warn) 8%, var(--block-background-fill)) !important; }
 .status .dot { width:8px; height:8px; border-radius:50%; background:var(--body-text-color-subdued);
   margin-right:8px; flex:none; }
 /* the one moving thing: a job is training right now */
@@ -1903,6 +2239,20 @@ button:active { transform: scale(.98); }
 .status-error .dot { background:var(--ss-err); }
 @keyframes live { 50% { opacity:.35; } }
 @media (prefers-reduced-motion: reduce) { .status-running .dot { animation:none; } }
+.status.has-ring { display:grid; grid-template-columns:184px minmax(0,1fr); gap:24px; align-items:center; }
+.status-body { min-width:0; }
+.fedring { width:184px; height:184px; display:block; overflow:visible; }
+.fedring .orbit { fill:none; stroke:var(--border-color-primary); stroke-width:1; stroke-dasharray:2 4; }
+.fedring .spokes line { stroke:var(--ss-a); stroke-width:1; opacity:.4; }
+.fedring .nodes circle { fill:var(--body-text-color); }
+.fedring .nodes circle.on { fill:var(--ss-a); fill-opacity:1; stroke:var(--block-background-fill); stroke-width:1.5; }
+.fedring .hub { fill:var(--block-background-fill); stroke:var(--border-color-primary); }
+.status-running .fedring .hub { stroke:var(--ss-a); }
+.fedring .hub-r { font-family:var(--ss-head); font-size:24px; text-anchor:middle; fill:var(--body-text-color);
+  font-variant-numeric: lining-nums tabular-nums; }
+.fedring .hub-of { font-family:var(--font-mono); font-size:10px; text-anchor:middle; fill:var(--body-text-color-subdued); }
+@media (max-width: 640px) { .status.has-ring { grid-template-columns:1fr; justify-items:center; }
+  .status-body { width:100%; } }
 .rd { margin-left:auto; font-family:var(--font-mono); font-size:12px; color:var(--body-text-color-subdued);
   white-space:nowrap; }
 .rd b { color:var(--body-text-color); font-weight:500; }
@@ -1943,6 +2293,21 @@ button:active { transform: scale(.98); }
 /* axis Reset buttons: as tall as the number fields next to them */
 .axes-reset { align-self:stretch; min-height:60px; }
 
+/* cards outside the tinted panels: soft shadow so they lift off the white page */
+.gradio-container { --block-shadow: 0 1px 3px rgba(16,24,40,.08); }
+.dark .gradio-container { --block-shadow: 0 1px 3px rgba(0,0,0,.4); }
+.panel, .panel .block { box-shadow:none !important; }
+/* collapsible sections: navy stripe on the left, bold title */
+.fold { border-left:4px solid var(--ss-navy) !important; background:var(--background-fill-secondary) !important; }
+.dark .fold { border-left-color:#3b82f6 !important; }
+.fold > .label-wrap span { font-weight:600; color:var(--ss-navy); }
+.dark .fold > .label-wrap span { color:#bfdbfe; }
+/* charts: same look as the collapsible sections (navy stripe on the left, light tint) */
+.chart { border-style:solid !important; border-width:1px 1px 1px 4px !important; border-radius:10px !important;
+  border-color:var(--ss-kline) var(--ss-kline) var(--ss-kline) var(--ss-navy) !important;
+  background:var(--background-fill-secondary) !important; }
+.dark .chart { border-left-color:#3b82f6 !important; }
+
 /* KPI cards: label, figure, what it compares to */
 .kpi-grid { display:grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap:8px; }
 .kpi-run { display:flex; align-items:center; gap:8px; font-size:13px; margin:12px 0 8px; }
@@ -1952,16 +2317,52 @@ button:active { transform: scale(.98); }
 .kpi-run-dot { width:8px; height:8px; border-radius:50%; display:inline-block; }
 .kpi-grid.four { grid-template-columns: repeat(4, minmax(0,1fr)); }
 @media (max-width: 900px) { .kpi-grid, .kpi-grid.four { grid-template-columns: repeat(2, minmax(0,1fr)); } }
-.kpi { border-radius:12px; padding:12px 16px; border:1px solid var(--border-color-primary);
+.kpi { border-radius:10px; padding:12px 16px; border-style:solid !important; border-width:1px 1px 1px 4px !important;
+  border-color:var(--ss-kline) var(--ss-kline) var(--ss-kline) var(--ss-k, var(--ss-k0)) !important;
   background: var(--block-background-fill); }
-.kpi-label { font-size:12px; color:var(--body-text-color-subdued); }
-.kpi-value { font-size:24px; font-weight:500; line-height:1.25; margin-top:4px; letter-spacing:-.01em; }
-.kpi.a1 .kpi-value { color:var(--ss-a); }
+.kpi.a0 { --ss-k:var(--ss-k0); } .kpi.a1 { --ss-k:var(--ss-k1); } .kpi.a2 { --ss-k:var(--ss-k2); }
+.kpi.a3 { --ss-k:var(--ss-k3); } .kpi.a4 { --ss-k:var(--ss-k4); } .kpi.a5 { --ss-k:var(--ss-k5); }
+.kpi-label { font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.04em;
+  color:var(--body-text-color-subdued); }
+.kpi-value { font-family:var(--font-mono); font-size:26px; font-weight:700; line-height:1.15; margin-top:6px;
+  letter-spacing:-.01em; font-variant-numeric: lining-nums tabular-nums; }
 .kpi-value span { font-size:14px; margin-left:2px; color:var(--body-text-color-subdued); }
 .kpi-sub { font-size:12px; color:var(--body-text-color-subdued); min-height:16px; margin-top:4px; }
 
+/* figures: the split specimen and the guide timeline */
+figure.specimen, figure.timeline { margin:12px 0 0; }
+.specimen svg, .timeline svg { width:100%; height:auto; display:block; overflow:visible; }
+.specimen .g { stroke:var(--border-color-primary); stroke-width:1; }
+.specimen .base { stroke:var(--body-text-color); stroke-width:1; opacity:.5; }
+.specimen rect { stroke:var(--block-background-fill); stroke-width:.75; transition: opacity .15s var(--ss-ease); }
+.specimen svg:hover rect { opacity:.55; }
+.specimen svg rect:hover { opacity:1; }
+.specimen .yl { font-family:var(--font-mono); font-size:11px; text-anchor:end; fill:var(--body-text-color-subdued); }
+.specimen .xl { font-family:var(--font-mono); font-size:11px; text-anchor:middle; fill:var(--body-text-color-subdued); }
+.specimen .legend { display:flex; flex-wrap:wrap; gap:4px 16px; margin-top:12px; font-size:12px; }
+.specimen .legend span { display:inline-flex; align-items:center; gap:8px; }
+.specimen .legend i { width:10px; height:10px; border-radius:2px; display:inline-block; }
+.specimen .legend em { font-style:normal; font-family:var(--font-mono); color:var(--body-text-color-subdued); }
+figure figcaption { margin-top:12px; font-size:13px; color:var(--body-text-color-subdued); }
+figure figcaption b { font-family:var(--ss-head); font-weight:700; color:var(--body-text-color); margin-right:4px; }
+.timeline { padding:16px 20px; border:1px solid var(--border-color-primary); border-radius:12px;
+  background:var(--block-background-fill); margin-bottom:12px !important; }
+.timeline .axis { stroke:var(--body-text-color); opacity:.35; }
+.timeline .tick { stroke:var(--body-text-color); opacity:.35; }
+.timeline .yr { font-family:var(--font-mono); font-size:10px; text-anchor:middle; dominant-baseline:hanging;
+  fill:var(--body-text-color-subdued); transform: translateY(4px); }
+.timeline .lane { font-family:var(--font-mono); font-size:11px; fill:var(--body-text-color-subdued); }
+.timeline .lane-l { stroke:var(--border-color-primary); stroke-width:2; }
+.timeline .lead { stroke:var(--border-color-primary); }
+.timeline .pt { fill:var(--body-text-color); }
+.timeline .pt.feat { fill:var(--ss-a); stroke:var(--block-background-fill); stroke-width:2; }
+.timeline .nm { font-family:var(--ss-head); font-size:17px; fill:var(--body-text-color); }
+.timeline .nm.feat { fill:var(--ss-a); }
+.timeline .vn { font-family:var(--font-mono); font-size:10px; fill:var(--body-text-color-subdued); }
+
 /* guide */
-.guide h2 { font-size:18px !important; font-weight:500 !important; margin:24px 0 12px !important; }
+.guide h2 { font-family:var(--ss-head); font-size:22px !important; font-weight:700 !important;
+  margin:28px 0 12px !important; }
 .steps { display:grid; grid-template-columns: repeat(auto-fill, minmax(260px,1fr)); gap:8px; }
 .step { display:flex; gap:12px; border-radius:12px; padding:12px 16px; border:1px solid var(--border-color-primary);
   background:var(--block-background-fill); }
@@ -1975,7 +2376,8 @@ button:active { transform: scale(.98); }
 .param-group { border-radius:12px !important; }
 /* run details */
 .details .dhead { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin:4px 0 12px; }
-.details h3 { margin:0 !important; font-size:16px !important; font-weight:500 !important; word-break:break-all; }
+.details h3 { margin:0 !important; font-family:var(--ss-head); font-size:19px !important; font-weight:700 !important;
+  word-break:break-all; }
 .badge { font-size:12px; font-weight:500; padding:2px 8px; border-radius:6px; white-space:nowrap;
   border:1px solid var(--border-color-primary); }
 .b-finished { color:var(--ss-ok); }
@@ -2056,16 +2458,16 @@ def build_app():
                 with gr.Row(equal_height=False):
                     # ---------------------------------------- left: configuration
                     with gr.Column(scale=5, min_width=380):
-                        with gr.Group(elem_classes="panel"):
+                        with gr.Group(elem_classes=["panel", "p1"]):
                             gr.HTML(_section("1", "Scenario", "loads the thesis settings"))
                             preset = gr.Radio(preset_choices(presets), value=start_preset, show_label=False,
                                               elem_classes="cards", container=False)
-                        with gr.Group(elem_classes="panel"):
+                        with gr.Group(elem_classes=["panel", "p2"]):
                             gr.HTML(_section("2", "Algorithms", "tick several to compare them"))
                             algos = gr.CheckboxGroup(algo_choices(), value=start_algos, show_label=False,
                                                      elem_classes=["cards", "algos"], container=False)
                             algo_info = gr.HTML(render_algo_cards(start_algos))
-                        with gr.Group(elem_classes="panel"):
+                        with gr.Group(elem_classes=["panel", "p3"]):
                             gr.HTML(_section("3", "Key settings"))
                             labeled_ratio = gr.Slider(0.01, 1.0, value=v["data.labeled_ratio"], step=0.01,
                                                       label="Labeled data per client",
@@ -2086,7 +2488,7 @@ def build_app():
                                      "RTX PRO class), where CPU augmentation is the bottleneck. On small GPUs "
                                      "(T4, laptops) it gains little. Same augmentations, but not bit-identical "
                                      "to the CPU pipeline: keep it off to reproduce earlier runs.")
-                        with gr.Accordion("Algorithm parameters", open=False):
+                        with gr.Accordion("Algorithm parameters", open=False, elem_classes="fold"):
                             gr.Markdown("Defaults come from the papers. Each run's `config.yaml` records "
                                         "every value it used, defaults included.", elem_classes="muted")
 
@@ -2109,7 +2511,7 @@ def build_app():
                                             param_fields.append((algo, key, kind, comp))
                                 param_groups[algo] = grp
 
-                        with gr.Accordion("Data & augmentation", open=False):
+                        with gr.Accordion("Data & augmentation", open=False, elem_classes="fold"):
                             with gr.Row():
                                 dataset = gr.Dropdown(DATASETS.names(), value=v["data.dataset"], label="Dataset")
                                 partitioner = gr.Dropdown(PARTITIONERS.names(), value=v["data.partitioner"],
@@ -2138,25 +2540,34 @@ def build_app():
                                                  info="magnitude (ADD: 10)")
                                 cutout = gr.Checkbox(v["data.cutout"], label="Cutout",
                                                      info="extra erasing on the strong view (not in the ADD)")
+                                strong_bank = gr.Number(v["data.strong_bank"], precision=0, minimum=0,
+                                                        label="Precomputed strong views",
+                                                        info="gpu only: K RandAugment copies per image made "
+                                                             "once before training (faster); 0 = new every step")
+                                freeze_aug = gr.Checkbox(v["data.freeze_aug"], label="Reuse augmented views",
+                                                         info="one fixed weak and strong view per image in "
+                                                              "every round (FLUTE); off = new every step")
                                 split = gr.Dropdown(["random", "stratified"], value=v["data.split"],
                                                     label="Labeled split", info="random = ADD")
                                 hflip = gr.Dropdown(["auto", "on", "off"], value=v["data.hflip"],
                                                     label="Horizontal flip",
                                                     info="auto = off for OrganAMNIST (left/right organ classes)")
-                                aug_policy = gr.Dropdown(["standard", "pathology"], value=v["data.aug_policy"],
+                                aug_policy = gr.Dropdown(["standard", "pathology", "randaugment_only"], value=v["data.aug_policy"],
                                                          label="Augmentation policy",
                                                          info="pathology = H&E tissue (PathMNIST): 90° rotations, "
-                                                              "stain jitter, no Solarize / Posterize / Equalize")
+                                                              "stain jitter, no Solarize / Posterize / Equalize; "
+                                                              "randaugment_only = no flip / crop, RandAugment on "
+                                                              "the strong view only (FedLabel paper)")
                             with gr.Row():
                                 holdout = gr.Dropdown(["official", "resplit"], value=v["data.holdout"],
                                                       label="Test set",
-                                                      info="official = dataset's test split (ADD) · resplit = "
-                                                           "pool all and re-divide (paper 80/5/15)")
+                                                      info="resplit (default) = pool all and re-divide "
+                                                           "(paper 80/5/15) · official = dataset's test split (ADD)")
                                 val_ratio = gr.Number(v["data.val_ratio"], label="Validation share",
                                                       info="0 = none · paper 0.05 · official: share of train")
                                 test_ratio = gr.Number(v["data.test_ratio"], label="Test share (resplit)",
                                                        info="paper 0.15")
-                        with gr.Accordion("Model & local training", open=False):
+                        with gr.Accordion("Model & local training", open=False, elem_classes="fold"):
                             with gr.Row():
                                 model_name = gr.Dropdown(MODELS.names(), value=v["model.name"], label="Model")
                                 norm = gr.Dropdown(["gn", "bn", "none"], value=v["model.norm"],
@@ -2191,7 +2602,7 @@ def build_app():
                                                             "Linux). Check with --bench first")
                             model_params = gr.Code(v["model.params"], language="json",
                                                    label="Model parameters (JSON)", lines=2)
-                        with gr.Accordion("Server & run", open=False):
+                        with gr.Accordion("Server & run", open=False, elem_classes="fold"):
                             with gr.Row():
                                 aggregator = gr.Dropdown(AGGREGATORS.names(), value=v["server.aggregator"],
                                                          label="Aggregator")
@@ -2215,15 +2626,15 @@ def build_app():
 
                     # ---------------------------------------- right: dashboard
                     with gr.Column(scale=7, min_width=480):
-                        with gr.Row():
-                            run_btn = gr.Button("Launch", variant="primary", elem_classes="launch", scale=3)
-                            queue_btn = gr.Button("Add to queue", scale=1)
-                            pause_btn = gr.Button("Pause", scale=1)
+                        with gr.Row(elem_classes="runbar"):
+                            run_btn = gr.Button("▶  Launch", variant="primary", elem_classes="launch", scale=3)
+                            queue_btn = gr.Button("+ Add to queue", scale=1)
+                            pause_btn = gr.Button("Pause", scale=1, elem_classes="gap-l")
                             resume_btn = gr.Button("Resume", scale=1)
-                            stop_btn = gr.Button("Stop", variant="stop", scale=1)
-                            preview_btn = gr.Button("Preview split", scale=1)
-                            speed_btn = gr.Button("Speed check", scale=1)
-                            save_btn = gr.Button("Save preset", scale=1)
+                            stop_btn = gr.Button("■  Stop", variant="stop", elem_classes="stop", scale=1)
+                            preview_btn = gr.Button("Preview split", scale=1, elem_classes=["tool", "t1"])
+                            speed_btn = gr.Button("Speed check", scale=1, elem_classes=["tool", "t2"])
+                            save_btn = gr.Button("Save preset", scale=1, elem_classes=["tool", "t3"])
                         with gr.Group(visible=False) as resume_box:
                             gr.Markdown("**Resume** — paused runs continue after their last saved round "
                                         "(checkpoint); queued runs that never started begin at round 1. "
@@ -2263,27 +2674,22 @@ def build_app():
                                 acc_plot = gr.LinePlot(_live_acc(ctrl.snapshot()), x="round",
                                                        y="value", color="run", title="Test accuracy",
                                                        y_title="accuracy", y_lim=[0, 1], height=300,
-                                                       color_title="algorithm")
+                                                       color_title="algorithm", elem_classes="chart")
                                 with gr.Row():
                                     loss_plot = gr.LinePlot(_long_frame(ctrl.snapshot(), "train_loss"),
                                                             x="round", y="value", color="run",
                                                             title="Train loss", y_title="loss", height=250,
-                                                            color_title="algorithm")
+                                                            color_title="algorithm", elem_classes="chart")
                                     pl_plot = gr.LinePlot(_pl_frame(ctrl.snapshot()), x="round", y="value",
                                                           color="series", title="Pseudo-label quality",
                                                           y_title="rate", y_lim=[0, 1], height=250,
-                                                          color_title=" ")
+                                                          color_title=" ", elem_classes="chart")
                             # render_children: mount the chart at page load. A chart first mounted
                             # while data is arriving drew its bars without colours.
                             with gr.Tab("Data split", id="partition", render_children=True):
                                 part_stats = gr.HTML('<div class="algo-info empty">Press <b>Preview split</b> '
                                                      'to see how the data is divided between clients.</div>')
-                                part_plot = gr.BarPlot(pd.DataFrame({"client": pd.Series(dtype="str"),
-                                                                     "samples": pd.Series(dtype="int64"),
-                                                                     "class": pd.Series(dtype="str")}),
-                                                       x="client", y="samples", color="class",
-                                                       title="Samples per client, coloured by class",
-                                                       height=360, sort="x")
+                                part_plot = gr.HTML("")
                             with gr.Tab("Speed check", id="speed"):
                                 speed_info = gr.HTML(
                                     '<div class="algo-info empty">Press <b>Speed check</b> to time a few rounds of '
@@ -2330,8 +2736,8 @@ def build_app():
                 grid_plot = gr.LinePlot(_typed([]), x="round", y="value",
                                         color="run", title="Test accuracy of the grid runs", y_lim=[0, 1],
                                         y_title="accuracy",
-                                        height=320)
-                with gr.Accordion("Log", open=False):
+                                        height=320, elem_classes="chart")
+                with gr.Accordion("Log", open=False, elem_classes="fold"):
                     grid_log = gr.Code("", language=None, lines=16, max_lines=16)
 
             # ======================================================== RESULTS
@@ -2358,9 +2764,11 @@ def build_app():
                         with gr.Row():
                             detail_acc = gr.LinePlot(_typed([], "series"), x="round", y="value", color="series",
                                                      title="Accuracy and pseudo-labels", y_lim=[0, 1],
-                                                     y_title="rate", color_title=" ", height=300)
+                                                     y_title="rate", color_title=" ", height=300,
+                                                     elem_classes="chart")
                             detail_loss = gr.LinePlot(_typed([], "series"), x="round", y="value", color="series",
-                                                      title="Losses", y_title="loss", color_title=" ", height=300)
+                                                      title="Losses", y_title="loss", color_title=" ", height=300,
+                                                      elem_classes="chart")
                         with gr.Row():
                             load_btn = gr.Button("↻  Load these settings into Experiment", variant="primary")
                             # data: links instead of gr.DownloadButton (see download_link)
@@ -2384,13 +2792,14 @@ def build_app():
                                               scale=1, min_width=90)
                             curve_reset = gr.Button("↺  Reset", scale=1, min_width=90, elem_classes="axes-reset")
                         curve_plot = gr.LinePlot(_typed([]), x="round",
-                                                 y="value", color="run", height=380)
+                                                 y="value", color="run", height=380,
+                                                 elem_classes="chart")
                     with gr.Tab("Thesis table", id="thesis"):
                         gr.Markdown("One row per algorithm, one column per dataset · labels · α, from finished "
                                     "runs (latest run of each name). Runs repeated with other seeds "
                                     "(grid `seeds`) are averaged: **mean ± std**, as in the FedLabel paper. "
-                                    "The ratio divides by FedAvg's best accuracy in the same column (ADD "
-                                    "Eq. 7). *Test acc. at best validation* needs runs with a validation "
+                                    "The ratios divide by FedAvg in the same column (ADD Eq. 7), by the best "
+                                    f"accuracy or by the mean of the last {TAIL_ROUNDS} rounds (steadier at low α). *Test acc. at best validation* needs runs with a validation "
                                     "set (`data.val_ratio`). Bold in LaTeX = best in column; the table "
                                     "uses the `booktabs` package.")
                         thesis_value = gr.Radio([(lab, k) for k, lab in THESIS_VALUES.items()], value="acc",
@@ -2424,7 +2833,8 @@ def build_app():
         # ============================================================ wiring
         components = [name, seed, device, output_dir,
                       dataset, root, image_size, partitioner, alpha, labeled_ratio, batch_size,
-                      unl_ratio, num_workers, strong_aug, augment_device, ra_n, ra_m, cutout, split, hflip,
+                      unl_ratio, num_workers, strong_aug, augment_device, ra_n, ra_m, cutout, strong_bank, freeze_aug,
+                      split, hflip,
                       aug_policy, holdout, val_ratio, test_ratio,
                       model_name, norm, model_params,
                       local_epochs, local_steps, optimizer, lr, momentum, weight_decay,
@@ -2572,15 +2982,8 @@ def build_app():
                        warn(err), gr.Tabs(selected="partition"))
                 return
             dm = result["dm"]
-            frame = partition_frame(dm)
-            yield (plot_update(frame, "class"), partition_stats(dm), gr.update(visible=False),
-                   gr.Tabs(selected="partition"))
-            # The bar chart does not rebuild its colour scale when data and colours arrive in
-            # the same update (bars came out uncoloured). Re-sending a changed colour map once
-            # the data is in place forces that rebuild; the extra key matches no bar.
-            time.sleep(0.5)
-            yield (gr.update(color_map={**color_map(frame, "class"), "​": "#000000"}),
-                   gr.update(), gr.update(), gr.update())
+            yield (partition_specimen(dm, cfg.data.dataset, cfg.data.alpha), partition_stats(dm),
+                   gr.update(visible=False), gr.Tabs(selected="partition"))
 
         on_preview.__annotations__["request"] = gr.Request
         preview_btn.click(on_preview, cfg_inputs, [part_plot, part_stats, notice, dash_tabs],
@@ -2908,7 +3311,7 @@ def build_app():
                    and (not algo_filter or r["variant"] in algo_filter)]
             board_df = leaderboard(sel)
             thesis_df = thesis_table(sel, value_key)
-            latex = to_latex(thesis_df, THESIS_VALUES[value_key], digits=3 if value_key == "ratio" else 2)
+            latex = to_latex(thesis_df, THESIS_VALUES[value_key], digits=3 if value_key in RATIO_VALUES else 2)
             csv_link = download_link("Leaderboard CSV", filename="leaderboard.csv",
                                      data=board_df.to_csv(index=False).encode("utf-8"))
             tex_link = download_link("Thesis table LaTeX", filename="thesis_table.tex", data=latex.encode("utf-8"))

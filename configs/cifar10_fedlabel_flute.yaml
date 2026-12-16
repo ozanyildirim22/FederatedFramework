@@ -1,0 +1,52 @@
+# CIFAR-10 with the settings of Microsoft FLUTE's FedLabels code
+# (https://github.com/microsoft/msrflute, experiments/semisupervision), which was ported from the
+# code of the FedLabel paper's first author. FLUTE only ships the CIFAR-100 / ResNet-50 settings;
+# here they are used for CIFAR-10 / ResNet-34 (the paper's model), so this is a best guess.
+#
+# Same as FLUTE: everything marked "FLUTE" below.
+# Not the same: CIFAR-10 instead of CIFAR-100, the Hsu et al. client split (equal client sizes), our 80/5/15 split (FLUTE: the official test set),
+# 1,000 rounds (FLUTE: 2,000), reflect instead of black padding in the random crop, and
+# torchvision's RandAugment (FLUTE uses another list of operations, and crops after it).
+name: cifar10_fedlabel_flute
+seed: 42
+device: auto
+data:
+  dataset: cifar10
+  root: ./data
+  partitioner: dirichlet_hsu  # Hsu et al.: every client gets the same number of images (FLUTE: unequal sizes)
+  alpha: 0.1                  # FLUTE
+  labeled_ratio: 0.2          # FLUTE
+  batch_size: 64              # FLUTE (our other presets: 20)
+  unlabeled_batch_ratio: 1    # FLUTE: 64 unlabeled images per step
+  aug_policy: standard        # FLUTE: flip + crop on the labeled and weak views
+  randaugment_n: 1            # FLUTE
+  randaugment_m: 10           # FLUTE
+  freeze_aug: true            # FLUTE: images are augmented once and stored
+model:
+  name: resnet34
+  norm: bn                    # FLUTE
+  params:
+    zero_init_residual: false # FLUTE: PyTorch's own init
+strategy:
+  name: fedlabel_flute
+  local_steps: 30             # for FedAvg etc. with this preset: as many steps as sup_steps
+  lr: 0.003                   # FLUTE
+  momentum: 0.0               # FLUTE
+  weight_decay: 0.0           # FLUTE
+  grad_clip: null             # FLUTE
+  cudnn_benchmark: true
+  params:
+    beta: 0.3                 # FLUTE: thre
+    lambda_kl: 0.05           # FLUTE: vat_consis
+    lambda_u: 1.0             # FLUTE: unsup_lamb
+    l2_lambda: 10.0           # FLUTE
+    sup_steps: 30             # FLUTE: train_ep
+    unsup_steps: 10           # FLUTE: unsuptrain_ep
+    burn_in: 50               # FLUTE: burnout_round
+    accumulate_grad: true     # FLUTE never clears the gradient between unlabeled steps
+server:
+  aggregator: fedavg          # fedlabel_flute averages its two models itself
+  rounds: 1000                # FLUTE: 2000; the paper's CIFAR-10 figures end at 800-1000
+  num_clients: 100            # FLUTE
+  client_fraction: 0.1        # FLUTE: 10 clients per round
+  eval_every: 5

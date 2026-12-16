@@ -2,6 +2,10 @@
 
     python -m ssfl -c configs/cifar10_fedlabel.yaml --bench 5 --set data.augment_device=gpu strategy.precision=bf16
 
+The first rows keep the config's augmentation; the last two compare GPU augmentation with and
+without precomputed strong views (``data.strong_bank``). The bank is built while the experiment
+is set up, so it is in neither the warm-up nor the timed rounds.
+
 Each setting builds a fresh experiment, runs two warm-up rounds (torch.compile compiles and the
 cuDNN benchmark tunes its kernels there), then times ``rounds`` rounds without evaluation.
 Nothing is written to disk.
@@ -27,6 +31,11 @@ SETTINGS = [
     ("+ compile", ["strategy.channels_last=false", "strategy.cudnn_benchmark=true", "strategy.compile=default"]),
     ("+ compile cudagraphs", ["strategy.channels_last=false", "strategy.cudnn_benchmark=true",
                               "strategy.compile=reduce-overhead"]),
+    # GPU augmentation, with and without the precomputed strong views (data.strong_bank)
+    ("gpu augment", ["data.augment_device=gpu", "data.strong_bank=0", "strategy.cudnn_benchmark=true",
+                     "strategy.compile=none"]),
+    ("gpu augment + bank 16", ["data.augment_device=gpu", "data.strong_bank=16",
+                               "strategy.cudnn_benchmark=true", "strategy.compile=none"]),
 ]
 WARMUP_ROUNDS = 2      # compilation (and cuDNN tuning) happens here, mostly in the first round
 

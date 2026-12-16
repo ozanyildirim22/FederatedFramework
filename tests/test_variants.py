@@ -278,6 +278,30 @@ def test_gpu_augmentation_pipeline_runs(tmp_path, strategy):
         assert 0.0 <= hist[-1]["train_pl_acc"] <= 1.0
 
 
+@pytest.mark.parametrize("policy", ["standard", "pathology"])
+def test_strong_bank_runs_and_samples_stored_copies(tmp_path, policy):
+    """data.strong_bank: strong views come from K precomputed copies of each unlabeled image."""
+    cfg = cfg_for(tmp_path, **{"strategy.name": "fedlabel", "data.augment_device": "gpu",
+                               "data.strong_bank": 3, "data.aug_policy": policy})
+    exp = Experiment(cfg, verbose=False)
+    bank = exp.data._bank
+    n_unl = sum(len(s[1]) for s in exp.data.splits)
+    assert bank is not None and bank.bank.shape[:2] == (3, n_unl) and bank.bank.dtype == torch.uint8
+    assert all(c.data.unlabeled.bank is bank for c in exp.clients if c.data.unlabeled is not None)
+    unl = exp.clients[0].data.unlabeled
+    weak, strong, _ = next(iter(unl))
+    assert weak.shape == strong.shape and strong.dtype == torch.float32
+    idx = unl.indices[:5]
+    assert bank.sample(idx).shape == (5,) + tuple(exp.data._gpu[0].images.shape[1:])
+    assert "strong bank 3 copies" in exp.data.summary()
+    assert len(exp.run()) == cfg.server.rounds
+
+
+def test_strong_bank_needs_gpu_augmentation(tmp_path):
+    with pytest.raises(ValueError, match="augment_device"):
+        Experiment(cfg_for(tmp_path, **{"data.strong_bank": 2}), verbose=False)
+
+
 def test_gpu_augment_views_match_cpu_definition():
     import torchvision.transforms.functional as TF
     from ssfl.data.gpu import GPUAugment, _reflect
@@ -406,6 +430,36 @@ def test_fedlabel_selection_threshold_and_kl_weight():
     assert abs(float(logs["lambda_k"]) - float(lam)) < 1e-5
 
 
+def test_fedlabel_unsup_loss_divides_by_batch_size():
+    """Paper eq. (8)-(9): discarded samples add zero but count in the batch size b."""
+    import torch.nn as nn
+    from ssfl.config import StrategyConfig
+
+    class Fixed(nn.Module):
+        def __init__(self, out):
+            super().__init__()
+            self.out = out
+
+        def forward(self, x):
+            return self.out[: len(x)]
+    G = torch.tensor([[5., 0, 0], [0, 5., 0], [1., 0.9, 0], [0, 0, 6.]])
+    L = torch.tensor([[4., 0, 0], [0, 9., 0], [0, 0, 1.], [8., 0, 0]])
+    torch.manual_seed(0)
+    student = nn.Linear(1, 3)
+    x = torch.randn(4, 1)
+    logs = {}
+    for red in ("batch", "kept"):
+        s = STRATEGIES.build("fedlabel", StrategyConfig(), 3, beta=0.6, lambda0=2.0, unsup_reduction=red)
+        s.global_model, s.local_model = Fixed(G), Fixed(L)
+        _, logs[red] = s._unsup_loss(student, None, (x, x, torch.tensor([0, 1, 2, 2])))
+    # 3 of 4 samples kept (CE), 2 of 4 also agree with the other model (KL)
+    assert torch.allclose(logs["batch"]["loss_unsup"], logs["kept"]["loss_unsup"] * 3 / 4)
+    assert torch.allclose(logs["batch"]["loss_kl"], logs["kept"]["loss_kl"] * 2 / 4)
+    assert STRATEGIES.build("fedlabel", StrategyConfig(), 3).unsup_reduction == "batch"
+    with pytest.raises(ValueError):
+        STRATEGIES.build("fedlabel", StrategyConfig(), 3, unsup_reduction="mean")
+
+
 def test_fedlabel_accepts_old_parameter_names():
     from ssfl.config import StrategyConfig
     s = STRATEGIES.build("fedlabel", StrategyConfig(), 10, tau=0.7, lambda_kl=0.3, local_warmup_steps=5)
@@ -450,11 +504,13 @@ def test_thesis_grid_follows_add():
 
 
 # ------------------------------------------------------------- FedLabel paper alignment
-def test_fedlabel_aggregation_weight_is_samples_used(tmp_path):
+@pytest.mark.parametrize("augment_device", ["cpu", "gpu"])
+def test_fedlabel_aggregation_weight_is_samples_used(tmp_path, augment_device):
     """test1 client: r_k = size of the labeled set + unlabeled samples past the threshold."""
     from ssfl.client import ClientUpdate
-    exp = Experiment(cfg_for(tmp_path, **{"strategy.name": "fedlabel", "strategy.params":
-                                          {"beta": 0.0, "sup_steps": 2, "unsup_steps": 3}}), verbose=False)
+    exp = Experiment(cfg_for(tmp_path, **{"strategy.name": "fedlabel", "data.augment_device": augment_device,
+                                          "strategy.params": {"beta": 0.0, "sup_steps": 2, "unsup_steps": 3}}),
+                     verbose=False)
     client = exp.clients[0]
     upd: ClientUpdate = client.fit(exp.model, exp.server.broadcast(), exp.strategy, torch.device("cpu"))
     assert upd.metrics["used_samples"] == upd.num_samples
@@ -468,10 +524,27 @@ def test_fedlabel_aggregation_weight_is_samples_used(tmp_path):
 
 def test_fedlabel_steps_override_epochs():
     from ssfl.config import StrategyConfig
-    s = STRATEGIES.build("fedlabel", StrategyConfig(local_epochs=3), 10, sup_steps=7, unsup_steps=11)
+    s = STRATEGIES.build("fedlabel", StrategyConfig(local_steps=None), 10, sup_steps=7, sup_epochs=2, unsup_epochs=3)
     loader = list(range(4))                                         # 4 batches
     assert s._phase_steps(loader, s.sup_epochs, s.sup_steps) == 7
-    assert s._phase_steps(loader, s.unsup_epochs, None) == 12       # 3 epochs x 4 batches
+    assert s._phase_steps(loader, s.unsup_epochs, s.unsup_steps) == 12   # 3 epochs x 4 batches
+
+
+def test_fedlabel_tau_defaults_to_15_steps():
+    """Nothing set: tau = tau' = 15 steps (no longer one local epoch); local_steps and explicit
+    epochs still win over the default."""
+    from ssfl.config import StrategyConfig
+    from ssfl.strategies.algorithms import DEFAULT_TAU
+    loader = list(range(4))                                         # 4 batches
+    s = STRATEGIES.build("fedlabel", StrategyConfig(local_epochs=3, local_steps=None), 10)
+    assert DEFAULT_TAU == 15
+    assert s._phase_steps(loader, s.sup_epochs, s.sup_steps) == 15
+    assert s._phase_steps(loader, s.unsup_epochs, s.unsup_steps) == 15
+    s = STRATEGIES.build("fedlabel", StrategyConfig(local_steps=5), 10)
+    assert s._phase_steps(loader, s.sup_epochs, s.sup_steps) == 5
+    s = STRATEGIES.build("fedlabel", StrategyConfig(local_steps=None), 10, sup_epochs=2)
+    assert s._phase_steps(loader, s.sup_epochs, s.sup_steps) == 8   # 2 epochs x 4 batches
+    assert s._phase_steps(loader, s.unsup_epochs, s.unsup_steps) == 15
 
 
 def test_fedlabel_threshold_is_strict():
@@ -574,11 +647,15 @@ def test_holdout_resplit_and_validation_set():
     # official + val_ratio: validation carved from the training set, test untouched
     a, v, t = make_holdout((tr, te), "official", 0.1, 0.15, seed=0)
     assert (len(a), len(v), t is te) == (1800, 200, True)
-    # default: no validation set, and the client partition is exactly as before
+    # default: the 80 / 5 / 15 re-split with a validation set
     dm = DataManager(DataConfig(dataset="synthetic", num_workers=0), 4, seed=0)
+    assert (len(dm.train), len(dm.val), len(dm.test)) == (1920, 120, 360) and dm.val_loader() is not None
+    # official without validation: no validation set, and the client partition is exactly as before
+    official = dict(dataset="synthetic", num_workers=0, holdout="official", val_ratio=0.0)
+    dm = DataManager(DataConfig(**official), 4, seed=0)
     assert dm.val is None and dm.val_loader() is None and len(dm.train) == 2000
     old = [np.array(p) for p in dm.partitions]
-    dm2 = DataManager(DataConfig(dataset="synthetic", num_workers=0), 4, seed=0)
+    dm2 = DataManager(DataConfig(**official), 4, seed=0)
     assert all(np.array_equal(x, y) for x, y in zip(old, dm2.partitions))
     with pytest.raises(ValueError):
         make_holdout((tr, te), "nope", 0, 0.15, 0)
@@ -774,3 +851,56 @@ def test_clear_runs_cli(tmp_path, monkeypatch):
     assert len(list(tmp_path.iterdir())) == 2
     main(["--clear-runs", "--runs-dir", str(tmp_path), "--algorithm", "fedlabel", "--yes"])
     assert [p.name for p in tmp_path.iterdir()] == ["b_fedavg_20261101-000000"]
+
+
+def test_defaults_are_15_steps_and_equal_batches():
+    """Since 2026-12-11: every method takes 15 local steps, unlabeled batch = labeled batch."""
+    from ssfl.config import DataConfig, StrategyConfig
+    assert StrategyConfig().local_steps == 15
+    assert DataConfig().unlabeled_batch_ratio == 1
+    assert DataConfig().batch_size == 20
+
+
+def test_tail_mean_of_last_rounds(tmp_path):
+    """Mean / std of the test accuracy over the last TAIL_ROUNDS rounds: leaderboard column, run
+    page card, thesis table values ``tail`` and ``ratio_tail``."""
+    pytest.importorskip("gradio")
+    from ssfl import gui
+    rounds = list(range(5, 805, 5))                                   # 160 evaluations, every 5 rounds
+    accs = [0.2 if r <= 700 else (0.3 if r % 10 else 0.5) for r in rounds]
+    m, s, first, n = gui.tail_stats(rounds, accs)
+    assert first == 705 and n == 20 and abs(m - 0.4) < 1e-9 and abs(s - 0.1) < 1e-9
+    assert gui.tail_stats([], []) == (None, None, None, 0)
+    assert gui.tail_stats([5, 10], [0.1, float("nan")])[:2] == (0.1, 0.0)   # NaN ignored, short run
+
+    def r(variant, best, tail, base):
+        return {"base": base, "group": base, "seed": 0, "dataset": "cifar10", "labels": 0.2, "alpha": 0.1,
+                "variant": variant, "best_acc": best, "tail_acc": tail, "finished": True, "mtime": 1}
+    runs = [r("FedAvg", 0.40, 0.30, "c_fedavg"), r("FedLabel", 0.50, 0.45, "c_fedlabel")]
+    col = "cifar10 20% α0.1"
+    assert gui.thesis_table(runs, "tail").loc[1, col] == 45.0
+    assert abs(gui.thesis_table(runs, "ratio_tail").loc[1, col] - 1.5) < 1e-9
+    assert abs(gui.thesis_table(runs, "ratio").loc[1, col] - 1.25) < 1e-9
+
+
+def test_tail_mean_in_leaderboard_and_run_page(tmp_path):
+    pytest.importorskip("gradio")
+    import numpy as np
+    from ssfl import Experiment, ExperimentConfig, gui
+    from ssfl.config import apply_overrides
+    raw = {"name": "t", "device": "cpu", "output_dir": str(tmp_path),
+           "data": {"dataset": "synthetic", "batch_size": 8, "labeled_ratio": 0.2},
+           "model": {"name": "simple_cnn", "params": {"width": 8}},
+           "strategy": {"name": "fedavg", "local_steps": 2},
+           "server": {"rounds": 3, "num_clients": 4, "client_fraction": 0.5}}
+    exp = Experiment(ExperimentConfig.from_dict(apply_overrides(raw, {})), verbose=False)
+    exp.run()
+    runs = gui.scan_runs(str(tmp_path))
+    hist = [h for h in exp.history if "test_acc" in h]
+    want = float(np.mean([h["test_acc"] for h in hist]))
+    assert abs(runs[0]["tail_acc"] - want) < 1e-6 and runs[0]["tail_n"] == len(hist)
+    board = gui.leaderboard(runs)
+    assert board.loc[0, f"mean last {gui.TAIL_ROUNDS}"].startswith(f"{100 * want:.2f} ± ")
+    assert f"Mean, last {gui.TAIL_ROUNDS} rounds" in gui.render_run_details(runs[0], exp.out_dir)
+    row = gui._kpi_row({"history": exp.history, "best": max(h["test_acc"] for h in hist)})
+    assert f"Mean, last {gui.TAIL_ROUNDS} rounds" in row and f"{100 * want:.1f}" in row

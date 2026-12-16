@@ -22,6 +22,7 @@ from typing import Callable, Dict, List, Optional
 
 import numpy as np
 import torch
+import yaml
 
 from .client import Client
 from .config import ExperimentConfig
@@ -203,6 +204,13 @@ class Experiment:
             raise FileNotFoundError(f"{run_dir} is not a run folder (no config.yaml)")
         cfg = ExperimentConfig.from_yaml(run_dir / "config.yaml", overrides)
         cfg.output_dir = str(run_dir.parent)
+        # data settings whose default changed: a config.yaml saved before the option existed
+        # trained with the old value, so keep it and the resumed run trains as it started
+        # (aug_policy: flip + crop; holdout / val_ratio: the official split, no validation set)
+        saved = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8")) or {}
+        for key, old in (("aug_policy", "standard"), ("holdout", "official"), ("val_ratio", 0.0)):
+            if key not in (saved.get("data") or {}) and not any(key in str(o) for o in (overrides or [])):
+                setattr(cfg.data, key, old)
         ckpt = run_dir / CHECKPOINT
         status = None
         try:
@@ -216,6 +224,11 @@ class Experiment:
                 f"{run_dir.name} has no {CHECKPOINT}: it stopped before its first checkpoint "
                 f"(every server.checkpoint_every rounds, or on pause), so it can only be started again")
         exp = cls(cfg, out_dir=run_dir, **kw)
+        try:
+            exp._prev_branch = json.loads((run_dir / "summary.json").read_text()).get(
+                "environment", {}).get("branch")
+        except (OSError, ValueError, AttributeError):
+            pass
         if ckpt.exists():
             exp.load_checkpoint(ckpt)
         return exp
@@ -382,6 +395,13 @@ class Experiment:
             self._started_at = self._t_start
         self.paused = False
         self._env = environment(self.device)
+        prev = getattr(self, "_prev_branch", None)      # resumed: branch of the earlier sessions
+        if prev and prev != self._env["branch"] and self._env["branch"] not in prev.split(" → "):
+            self.log(f"[ssfl] warning: this run started on branch {prev.split(' → ')[-1]}, "
+                     f"it continues on {self._env['branch']}")
+            self._env["branch"] = f"{prev} → {self._env['branch']}"
+        elif prev:
+            self._env["branch"] = prev
         try:
             return self._run()
         except BaseException as e:                     # stopped from the GUI, Ctrl+C, crash
@@ -392,6 +412,7 @@ class Experiment:
             raise
 
     def _run(self) -> List[Dict[str, float]]:
+        self.log(f"[ssfl] code {self._env.get('code')} on branch {self._env.get('branch')}")
         self.log(f"[ssfl] {self.data.summary()}")
         self.log(f"[ssfl] strategy={self.cfg.strategy.name} aggregator={self.cfg.server.aggregator} "
                  f"model={self.cfg.model.name} device={self.device} "
@@ -445,10 +466,15 @@ class Experiment:
 
     def _write_csv(self) -> None:
         keys = sorted({k for r in self.history for k in r}, key=lambda k: (k != "round", k))
-        with open(self.out_dir / "metrics.csv", "w", newline="") as f:
+        # write a temporary file and swap it in, as for summary.json: rewriting metrics.csv in
+        # place lets a reader (the GUI, parallel runs) see a half-written file, e.g. only the
+        # first ~50 rounds, and show their accuracy as the run's current "mean of last 100"
+        tmp = self.out_dir / "metrics.csv.tmp"
+        with open(tmp, "w", newline="") as f:
             w = csv.DictWriter(f, fieldnames=keys)
             w.writeheader()
             w.writerows(self.history)
+        tmp.replace(self.out_dir / "metrics.csv")
 
 
 def run_pausable(exp: "Experiment") -> List[Dict[str, float]]:

@@ -19,25 +19,34 @@ class DataConfig:
     alpha: float = 0.5                  # Dirichlet concentration (smaller = more non-IID)
     min_samples_per_client: int = 10
     labeled_ratio: float = 0.2          # fraction of each client's data that keeps its labels
-    batch_size: int = 64                # labeled batch size
-    unlabeled_batch_ratio: int = 7      # unlabeled batch = ratio * batch_size (FixMatch "mu")
+    batch_size: int = 20                # labeled batch size (FedLabel reference code: 20; before 2026-12-11: 64, presets 32)
+    unlabeled_batch_ratio: int = 1      # unlabeled batch = ratio * batch_size (FixMatch "mu"); 1 = same size as
+                                        # the labeled batch (FedLabel reference code; runs before 2026-12-11: 7)
     num_workers: int = -1               # DataLoader workers; -1 = auto (0 on Windows / small rounds)
     strong_aug: str = "randaugment"     # randaugment | none
     labeled_aug: str = "weak"           # weak: flip + crop on labeled batches | none: no augmentation
                                         # (plain supervised training, e.g. to calibrate against a paper)
-    aug_policy: str = "standard"        # standard (flip + crop, RandAugment; FedLabel / FixMatch) |
+    aug_policy: str = "randaugment_only"  # randaugment_only (default; FedLabel paper eq. 5: no flip / crop,
+                                        # RandAugment on the strong view only) |
+                                        # standard (flip + crop, RandAugment; runs before 2026-12-11) |
                                         # pathology (H&E histology: 90° rotations, stain jitter, no
                                         # Solarize / Posterize / Equalize; see ssfl/data/augment.py)
     augment_device: str = "cpu"         # cpu (PIL, exact) | gpu (dataset on the GPU, batched augmentation)
     randaugment_n: int = 1              # RandAugment ops per image (ADD: N = 1)
     randaugment_m: int = 10             # RandAugment magnitude (ADD: 10)
     cutout: bool = False                # add Cutout (RandomErasing) to the strong view (not in the ADD)
+    strong_bank: int = 0                # augment_device gpu only: K > 0 precomputes K RandAugment copies of
+                                        # every unlabeled image before training (faster; each step picks one
+                                        # copy + fresh flip / crop); 0 = new RandAugment every step
+    freeze_aug: bool = False            # true: every image gets ONE weak and ONE strong view, made once and
+                                        # reused in every round (Microsoft FLUTE); false = new views each step
     hflip: Optional[bool] = None        # random horizontal flip in weak/strong views; None = auto
                                         # (off for OrganAMNIST: left/right organ classes)
     split: str = "random"               # labeled/unlabeled split per client: random (ADD) | stratified
-    holdout: str = "official"           # official: the dataset's train/test (ADD) | resplit: pool all splits
-                                        # and re-divide (FedLabel paper: 80/5/15 with val 0.05, test 0.15)
-    val_ratio: float = 0.0              # validation share (official: of the training set); 0 = none
+    holdout: str = "resplit"            # resplit (default): pool all splits and re-divide 80/5/15 (FedLabel
+                                        # paper, appendix A) | official: the dataset's train/test (ADD;
+                                        # runs before 2026-12-11)
+    val_ratio: float = 0.05             # validation share (official: of the training set); 0 = none
     test_ratio: float = 0.15            # test share of the pooled data (resplit only)
 
 
@@ -53,7 +62,8 @@ class StrategyConfig:
     """Client-side training protocol / pseudo-labeling strategy."""
     name: str = "fedlabel"              # supervised | pseudolabel | fixmatch | fedlabel | <registered>
     local_epochs: int = 1
-    local_steps: Optional[int] = None   # if set, overrides local_epochs
+    local_steps: Optional[int] = 15     # SGD steps per client per round (FedLabel tau = tau' = 15); overrides
+                                        # local_epochs; null / 0 = use local_epochs (runs before 2026-12-11)
     optimizer: str = "sgd"              # sgd | adam
     lr: float = 0.03
     momentum: float = 0.9

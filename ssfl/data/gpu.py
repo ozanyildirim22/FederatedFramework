@@ -15,6 +15,8 @@ dataset lives on the training device as one ``uint8`` tensor (OrganAMNIST
 * ``data.aug_policy: pathology`` adds a random 90-degree rotation to both views, light H&E stain
   jitter to the weak view and strong stain jitter to the strong one, and drops Solarize /
   Posterize / Equalize from RandAugment, as ``AugmentationFactory`` does.
+* ``data.aug_policy: randaugment_only``: no flip and no crop; weak view = the plain image,
+  strong view = RandAugment of it.
 
 The views are statistically the same as the CPU ones, but not bit-identical
 (tensor vs PIL backends, and the random draws are made in batches). Use the CPU
@@ -81,6 +83,8 @@ class GPUAugment:
     def weak(self, x: torch.Tensor) -> torch.Tensor:
         """uint8 (B, C, H, W) -> uint8, random flip + reflect-padded random crop per sample
         (``pathology``: also a random 90-degree rotation; stain jitter comes in the views)."""
+        if self.policy == "randaugment_only":       # plain image: no flip, no crop
+            return x
         b, _, h, w = x.shape
         if self.rot90:
             x = self._rot90(x)
@@ -154,8 +158,76 @@ class GPUAugment:
         x = self.normalize(x)
         return self.cutout(x) if self.use_cutout else x
 
+    def uint8_views(self, x: torch.Tensor):
+        """uint8 ``(weak, strong)`` views before normalisation / Cutout (for :class:`FrozenViews`)."""
+        strong = hed_jitter(self.weak(x), self.stain_strong)
+        return (hed_jitter(self.weak(x), self.stain_weak),
+                self.randaugment(strong) if self.strong_aug == "randaugment" else strong)
+
     def test_view(self, x: torch.Tensor) -> torch.Tensor:
         return self.normalize(x)
+
+    # ------------------------------------------------ precomputed bank
+    def strong_photometric(self, x: torch.Tensor) -> torch.Tensor:
+        """uint8 -> uint8: the expensive, image-level part of the strong view (strong stain
+        jitter + RandAugment), without flip / crop / rotation. Stored by :class:`StrongBank`."""
+        x = hed_jitter(x, self.stain_strong)
+        return self.randaugment(x) if self.strong_aug == "randaugment" else x
+
+    def strong_from_bank(self, x: torch.Tensor) -> torch.Tensor:
+        """Strong view from a stored copy: fresh flip / crop (/ 90° rotation) + Cutout per step."""
+        x = self.normalize(self.weak(x))
+        return self.cutout(x) if self.use_cutout else x
+
+
+class StrongBank:
+    """``data.strong_bank = K``: K RandAugment copies of every unlabeled image, made once.
+
+    Building the strong view every step costs a few dozen small GPU kernels per batch
+    (RandAugment groups the samples by the op they drew), which makes small-batch runs wait
+    on Python. Here that part runs once before training, in large batches; each step takes
+    one of the K stored copies per sample at random and adds a fresh flip / crop (and Cutout),
+    which are cheap. The difference to on-the-fly augmentation: each image has K different
+    RandAugment results instead of a new one every time, and the crop comes after RandAugment
+    instead of before it. Memory: K x (unlabeled images) x C x H x W bytes on the device.
+    """
+
+    def __init__(self, data: "DeviceDataset", indices, aug: GPUAugment, copies: int,
+                 chunk: int = 4096):
+        dev = data.images.device
+        idx = torch.as_tensor(sorted(set(int(i) for i in indices)), dtype=torch.long, device=dev)
+        self.copies = int(copies)
+        self.pos = torch.full((len(data),), -1, dtype=torch.long, device=dev)   # image -> bank row
+        self.pos[idx] = torch.arange(len(idx), device=dev)
+        n, shape = len(idx), tuple(data.images.shape[1:])
+        self.bank = torch.empty((self.copies, n) + shape, dtype=torch.uint8, device=dev)
+        for k in range(self.copies):
+            for s in range(0, n, chunk):
+                self.bank[k, s:s + chunk] = aug.strong_photometric(data.images[idx[s:s + chunk]])
+
+    @property
+    def nbytes(self) -> int:
+        return self.bank.numel() * self.bank.element_size()
+
+    def sample(self, idx: torch.Tensor) -> torch.Tensor:
+        """uint8 (B, C, H, W): one random stored copy for each image index in ``idx``."""
+        rows = self.pos[idx]
+        k = torch.randint(self.copies, (len(idx),), device=idx.device)
+        return self.bank[k, rows]
+
+
+class FrozenViews:
+    """``data.freeze_aug``: one weak and one strong view of every image, made once and reused in
+    every round. Depends only on the seed, so a resumed run gets the same views, and building
+    it does not change the training random stream. Memory: 2 x the dataset (CIFAR-10: ~300 MB)."""
+
+    def __init__(self, data: "DeviceDataset", aug: GPUAugment, seed: int, chunk: int = 4096):
+        dev = data.images.device
+        self.weak, self.strong = torch.empty_like(data.images), torch.empty_like(data.images)
+        with torch.random.fork_rng(devices=[dev] if dev.type == "cuda" else []):
+            torch.manual_seed(int(seed))
+            for s in range(0, len(data), chunk):
+                self.weak[s:s + chunk], self.strong[s:s + chunk] = aug.uint8_views(data.images[s:s + chunk])
 
 
 class DeviceDataset:
@@ -181,14 +253,14 @@ class TensorBatches:
     pin_memory = False
 
     def __init__(self, data: DeviceDataset, indices, batch_size: int, shuffle: bool, kind: str,
-                 aug: GPUAugment):
-        self.data, self.aug, self.kind = data, aug, kind
+                 aug: GPUAugment, bank: Optional[StrongBank] = None, views: Optional[FrozenViews] = None):
+        self.data, self.aug, self.kind, self.bank, self.views = data, aug, kind, bank, views
         self.indices = torch.as_tensor(indices, dtype=torch.long, device=data.labels.device)
         n = len(self.indices)
         self.batch_size = min(batch_size, max(1, n))
         self.shuffle = shuffle
         self.drop_last = shuffle and n > batch_size
-        self.dataset = self                       # len(loader.dataset) works like a DataLoader
+        self.dataset = self                       # NB: len(loader.dataset) = batches, not samples; use ClientData.num_labeled
 
     def __len__(self) -> int:
         n = len(self.indices)
@@ -201,10 +273,15 @@ class TensorBatches:
 
     def _batch(self, idx: torch.Tensor):
         x, y = self.data.images[idx], self.data.labels[idx]
+        if self.views is not None and self.kind in ("labeled", "unlabeled"):     # data.freeze_aug
+            weak = self.aug.normalize(self.views.weak[idx])
+            return (weak, y) if self.kind == "labeled" else (weak, self.aug.normalize(self.views.strong[idx]), y)
         if self.kind == "labeled":
             return self.aug.weak_view(x), y
         if self.kind == "unlabeled":
-            return self.aug.weak_view(x), self.aug.strong_view(x), y
+            strong = (self.aug.strong_from_bank(self.bank.sample(idx)) if self.bank is not None
+                      else self.aug.strong_view(x))
+            return self.aug.weak_view(x), strong, y
         if self.kind == "labeled_plain":          # data.labeled_aug: none
             return self.aug.test_view(x), y
         return self.aug.test_view(x), y
@@ -217,4 +294,6 @@ class TensorBatches:
     def weak_only(self, batch_size: int = 256) -> Iterator[torch.Tensor]:
         """Weak views of all samples in order (FedTriNet's threshold pass)."""
         for i in range(0, len(self.indices), batch_size):
-            yield self.aug.weak_view(self.data.images[self.indices[i:i + batch_size]])
+            idx = self.indices[i:i + batch_size]
+            yield (self.aug.normalize(self.views.weak[idx]) if self.views is not None
+                   else self.aug.weak_view(self.data.images[idx]))

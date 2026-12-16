@@ -20,18 +20,29 @@ def _to_pil(img: np.ndarray) -> Image.Image:
     return Image.fromarray(img[..., 0] if img.shape[-1] == 1 else img)
 
 
-class LabeledView(Dataset):
-    """Returns ``(transform(x), y)``."""
+def _frozen(transform, img: Image.Image, seed: Optional[int], image: int, view: int):
+    """``transform(img)``; with a ``seed`` (``data.freeze_aug``) always the same random draw for
+    the same image and view. The training random stream is left untouched."""
+    if seed is None:
+        return transform(img)
+    with torch.random.fork_rng(devices=[]):
+        torch.default_generator.manual_seed((int(seed) * 1_000_003 + int(image)) * 2 + view)
+        return transform(img)
 
-    def __init__(self, raw: RawDataset, indices: np.ndarray, transform):
+
+class LabeledView(Dataset):
+    """Returns ``(transform(x), y)``. ``frozen``: seed of the fixed views (``data.freeze_aug``)."""
+
+    def __init__(self, raw: RawDataset, indices: np.ndarray, transform, frozen: Optional[int] = None):
         self.raw, self.indices, self.transform = raw, np.asarray(indices), transform
+        self.frozen = frozen
 
     def __len__(self) -> int:
         return len(self.indices)
 
     def __getitem__(self, i):
         j = self.indices[i]
-        return self.transform(_to_pil(self.raw.images[j])), int(self.raw.labels[j])
+        return _frozen(self.transform, _to_pil(self.raw.images[j]), self.frozen, j, 0), int(self.raw.labels[j])
 
 
 class UnlabeledView(Dataset):
@@ -41,8 +52,8 @@ class UnlabeledView(Dataset):
     returned as a third element that strategies must not train on.
     """
 
-    def __init__(self, raw: RawDataset, indices: np.ndarray, weak, strong):
-        self.raw, self.indices = raw, np.asarray(indices)
+    def __init__(self, raw: RawDataset, indices: np.ndarray, weak, strong, frozen: Optional[int] = None):
+        self.raw, self.indices, self.frozen = raw, np.asarray(indices), frozen
         self.weak, self.strong = weak, strong
 
     def __len__(self) -> int:
@@ -51,7 +62,8 @@ class UnlabeledView(Dataset):
     def __getitem__(self, i):
         j = self.indices[i]
         img = _to_pil(self.raw.images[j])
-        return self.weak(img), self.strong(img), int(self.raw.labels[j])
+        return (_frozen(self.weak, img, self.frozen, j, 0), _frozen(self.strong, img, self.frozen, j, 1),
+                int(self.raw.labels[j]))
 
 
 #: Images a client must load per round (labeled + weak + strong views) before
@@ -109,8 +121,9 @@ def make_holdout(parts, mode: str, val_ratio: float, test_ratio: float, seed: in
       ``1 - val_ratio - test_ratio`` / ``val_ratio`` / ``test_ratio``: the FedLabel paper's
       80% / 5% / 15% (appendix A) with ``val_ratio 0.05, test_ratio 0.15``.
 
-    Uses its own random stream, so the default (official, no validation) partitions the
-    clients exactly as before."""
+    ``resplit`` 0.05 / 0.15 is the default (2026-12-11 on); runs before used ``official`` with
+    no validation set. Uses its own random stream, so ``official`` without validation still
+    partitions the clients exactly as before."""
     train, test = parts[0], parts[1]
     if mode not in ("official", "resplit"):
         raise ValueError(f"Unknown holdout '{mode}' (official | resplit)")
@@ -167,7 +180,20 @@ class DataManager:
         if getattr(cfg, "augment_device", "cpu") not in ("cpu", "gpu"):
             raise ValueError(f"Unknown augment_device '{cfg.augment_device}' (cpu | gpu)")
         self.device = torch.device("cpu")
+        self.strong_bank = int(getattr(cfg, "strong_bank", 0) or 0)
+        if self.strong_bank < 0:
+            raise ValueError("data.strong_bank must be >= 0")
+        if self.strong_bank and not self.on_gpu:
+            raise ValueError("data.strong_bank needs data.augment_device: gpu (Fast GPU mode)")
+        # data.freeze_aug: seed of the fixed views, None = new views every step
+        self.frozen_seed = int(seed) if getattr(cfg, "freeze_aug", False) else None
+        if self.frozen_seed is not None and self.strong_bank:
+            raise ValueError("data.freeze_aug already stores one strong view per image: set data.strong_bank to 0")
+        if self.frozen_seed is not None and self.on_gpu and getattr(cfg, "cutout", False):
+            raise ValueError("data.freeze_aug with data.augment_device: gpu does not support data.cutout")
+        self._views = None                            # FrozenViews (freeze_aug on the GPU), lazy
         self._gpu = None                              # (DeviceDataset train, test, GPUAugment), lazy
+        self._bank = None                             # StrongBank (data.strong_bank > 0), lazy
         self._gpu_val = None
 
     @property
@@ -187,6 +213,23 @@ class DataManager:
                              policy=getattr(self.cfg, "aug_policy", "standard"))
             self._gpu = (DeviceDataset(self.train, self.device), DeviceDataset(self.test, self.device), aug)
         return self._gpu
+
+    def _strong_bank(self):
+        """The precomputed strong views of all clients' unlabeled images (``data.strong_bank``)."""
+        if self._bank is None and self.strong_bank and self.cfg.strong_aug != "none":
+            from .gpu import StrongBank
+            train, _, aug = self._gpu_parts()
+            unl = np.concatenate([s[1] for s in self.splits]) if self.splits else np.array([], int)
+            self._bank = StrongBank(train, unl, aug, self.strong_bank)
+        return self._bank
+
+    def _frozen_views(self):
+        """The fixed weak / strong views of all training images (``data.freeze_aug``, GPU pipeline)."""
+        if self._views is None and self.frozen_seed is not None:
+            from .gpu import FrozenViews
+            train, _, aug = self._gpu_parts()
+            self._views = FrozenViews(train, aug, self.frozen_seed)
+        return self._views
 
     # -------------------------------------------------------------- workers
     def resolve_workers(self, local_steps: Optional[int], local_epochs: int) -> int:
@@ -221,14 +264,17 @@ class DataManager:
             train, _, aug = self._gpu_parts()
             b = self.cfg.batch_size
             kind = "labeled" if self._labeled_weak() else "labeled_plain"
-            labeled = TensorBatches(train, lab_idx, b, True, kind, aug) if len(lab_idx) else None
-            unlabeled = (TensorBatches(train, unl_idx, b * self.cfg.unlabeled_batch_ratio, True, "unlabeled", aug)
+            views = self._frozen_views()
+            labeled = TensorBatches(train, lab_idx, b, True, kind, aug, views=views) if len(lab_idx) else None
+            unlabeled = (TensorBatches(train, unl_idx, b * self.cfg.unlabeled_batch_ratio, True, "unlabeled", aug,
+                                       bank=self._strong_bank(), views=views)
                          if len(unl_idx) else None)
             return ClientData(cid, labeled, unlabeled, len(lab_idx), len(unl_idx), hist)
         lab_tf = self.aug.weak() if self._labeled_weak() else self.aug.test()
-        labeled = (self._loader(LabeledView(self.train, lab_idx, lab_tf),
+        labeled = (self._loader(LabeledView(self.train, lab_idx, lab_tf, self.frozen_seed),
                                 self.cfg.batch_size, True) if len(lab_idx) else None)
-        unlabeled = (self._loader(UnlabeledView(self.train, unl_idx, self.aug.weak(), self.aug.strong()),
+        unlabeled = (self._loader(UnlabeledView(self.train, unl_idx, self.aug.weak(), self.aug.strong(),
+                                                self.frozen_seed),
                                   self.cfg.batch_size * self.cfg.unlabeled_batch_ratio, True)
                      if len(unl_idx) else None)
         return ClientData(cid, labeled, unlabeled, len(lab_idx), len(unl_idx), hist)
@@ -262,4 +308,7 @@ class DataManager:
                 f"{self.num_classes} classes | {self.num_clients} clients "
                 f"({self.cfg.partitioner}, alpha={self.cfg.alpha}) samples/client "
                 f"min={sizes.min()} mean={sizes.mean():.0f} max={sizes.max()} | "
-                f"labeled={n_lab} ({100 * n_lab / sizes.sum():.1f}%)")
+                f"labeled={n_lab} ({100 * n_lab / sizes.sum():.1f}%)"
+                + (f" | strong bank {self.strong_bank} copies ({self._bank.nbytes / 2**20:.0f} MB)"
+                   if self._bank is not None else "")
+                + (" | one fixed augmentation per image" if self.frozen_seed is not None else ""))

@@ -57,6 +57,20 @@ def code_version() -> str:
     return f"v{__version__}"
 
 
+def code_branch() -> str:
+    """git branch of the running code, e.g. ``"gui-lab-notebook"``; ``"detached"`` for a checkout of
+    a bare commit, ``"unknown"`` outside a git checkout."""
+    try:
+        out = subprocess.run(["git", "-C", str(PROJECT_ROOT), "rev-parse", "--abbrev-ref", "HEAD"],
+                             capture_output=True, text=True, timeout=5)
+        name = out.stdout.strip()
+        if out.returncode == 0 and name:
+            return "detached" if name == "HEAD" else name
+    except Exception:  # noqa: BLE001 - git missing, not a checkout, ...
+        pass
+    return "unknown"
+
+
 def environment(device) -> Dict[str, Any]:
     """Hardware / software the run used."""
     import torch
@@ -66,6 +80,7 @@ def environment(device) -> Dict[str, Any]:
         "python": sys.version.split()[0],
         "platform": platform.platform(),
         "code": code_version(),
+        "branch": code_branch(),
     }
     if str(device).startswith("cuda") and torch.cuda.is_available():
         idx = torch.device(device).index or 0
