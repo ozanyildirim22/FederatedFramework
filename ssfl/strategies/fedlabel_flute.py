@@ -32,12 +32,14 @@ class FedLabelFlute(Strategy):
     pseudo-label (ties: ``W_t``), kept if its top probability is > ``beta``. Loss:
 
         mean over kept of CE(w_U(strong), y_hat)
-        + lambda_kl * mean over agreeing of ratio * KL(softmax(w_L(weak)) || softmax(w_U(weak)))
+        + lambda_kl * mean over agreeing of ratio * KL(softmax(target(weak)) || softmax(w_U(weak)))
         + l2_lambda * sum over parameter tensors of mean((w_U - W_t)^2)
 
     ``agreeing`` = kept samples where ``W_t`` and ``w_L`` predict the same class; ``ratio`` = smaller /
-    larger variance. The KL target is always ``w_L``, on the weak view. With no kept sample the step is
-    skipped. FLUTE never clears the gradient between these steps, so every step also applies all
+    larger variance. The KL target is always ``w_L`` (``kl_target: local``, FLUTE), or per sample the
+    model that did not give the pseudo-label (``kl_target: other``, the paper's eq. 6), so that the
+    discarded model's knowledge is used too; both on the weak view (the paper: w_U on the strong
+    view). With no kept sample the step is skipped. FLUTE never clears the gradient between these steps, so every step also applies all
     earlier gradients of the round (``accumulate_grad``; the same as SGD with momentum 1).
 
     **Server**, ``merge: mean`` (FLUTE). The two models are averaged over the clients separately,
@@ -75,13 +77,15 @@ class FedLabelFlute(Strategy):
     accumulate_grad  True = as FLUTE; False = clear the gradient every step (normal SGD).
                      With True, ``strategy.momentum`` applies to stage 1 only.
     merge            how the server combines w_L and w_U: ``mean`` = as FLUTE, ``sum`` = as the paper.
+    kl_target        model the KL term pulls w_U towards: ``local`` = always w_L, as FLUTE; ``other`` =
+                     the one of W_t / w_L not chosen for the pseudo-label, as the paper.
     """
 
     needs_global_model = True
 
     def __init__(self, cfg, num_classes, beta: float = 0.3, lambda_kl: float = 0.05, lambda_u: float = 1.0,
                  l2_lambda: float = 10.0, sup_steps: int = 30, unsup_steps: int = 10, burn_in: int = 50,
-                 accumulate_grad: bool = True, merge: str = "mean", **params):
+                 accumulate_grad: bool = True, merge: str = "mean", kl_target: str = "local", **params):
         super().__init__(cfg, num_classes, **params)
         self.beta, self.lambda_kl, self.lambda_u = float(beta), float(lambda_kl), float(lambda_u)
         self.l2_lambda = float(l2_lambda)
@@ -92,6 +96,9 @@ class FedLabelFlute(Strategy):
         if merge not in ("mean", "sum"):
             raise ValueError(f"fedlabel_flute: unknown merge '{merge}' (mean | sum)")
         self.merge = merge
+        if kl_target not in ("local", "other"):
+            raise ValueError(f"fedlabel_flute: unknown kl_target '{kl_target}' (local | other)")
+        self.kl_target = kl_target
         self.local_model: Optional[torch.nn.Module] = None
         self._stage2 = False
         self._reset_sums()
@@ -164,7 +171,8 @@ class FedLabelFlute(Strategy):
         ce = F.cross_entropy(model(u_s[kept]).float(), pseudo[kept])
         # a forward pass of its own, as in FLUTE: BatchNorm sees the strong and weak views separately
         log_p_weak = F.log_softmax(model(u_w[kept]).float(), dim=1)
-        kl_each = F.kl_div(log_p_weak, F.log_softmax(s_l[kept], dim=1), reduction="none", log_target=True).sum(dim=1)
+        s_kl = s_l if self.kl_target == "local" else torch.where(use_local[:, None], s_g, s_l)
+        kl_each = F.kl_div(log_p_weak, F.log_softmax(s_kl[kept], dim=1), reduction="none", log_target=True).sum(dim=1)
         on = agree[kept].float()
         kl = (kl_each * ratio[kept] * on).sum() / on.sum().clamp_min(1.0)
         l2 = sum(F.mse_loss(p, g) for p, g in zip(model.parameters(), self.global_model.parameters()))

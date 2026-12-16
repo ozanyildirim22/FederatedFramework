@@ -109,6 +109,8 @@ PARAM_HELP: Dict[str, Tuple[str, Optional[List[str]]]] = {
     "accumulate_grad": ("Keep adding up the gradients over the unlabeled steps, as FLUTE does; off = normal SGD", None),
     "merge": ("How the server combines the supervised and semi-supervised updates: mean = as FLUTE, "
               "sum = as the paper", ["mean", "sum"]),
+    "kl_target": ("Model the KL term pulls towards: local = always the local model, as FLUTE; "
+                  "other = the model not chosen for the pseudo-label, as the paper", ["local", "other"]),
     "lambda0": ("λ₀: scale of the global–local consistency weight", None),
     "sup_epochs": ("τ in epochs on labeled data (Step 1), if sup_steps and Local steps are empty; "
                    "empty = 15 steps", None),

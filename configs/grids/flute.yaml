@@ -23,7 +23,8 @@ common:
 
 algorithms:
   fedlabel_flute: {beta: 0.3, lambda_kl: 0.05, lambda_u: 1.0, l2_lambda: 10.0, sup_steps: 30,
-                   unsup_steps: 10, burn_in: 50, accumulate_grad: true, merge: mean}
+                   unsup_steps: 10, burn_in: 50, accumulate_grad: true, merge: mean,
+                   kl_target: local}
   fedavg: {}
 
 experiments:

@@ -83,6 +83,66 @@ def test_unsup_loss_matches_flute_reference():
     assert n_agree == 3 and float(logs["kl_rate"]) == pytest.approx(0.6)
 
 
+def test_kl_target_other_is_the_model_not_chosen_for_the_pseudo_label():
+    """Paper eq. 6: KL(s(w_U) , s(discarded model)), checked sample by sample."""
+    torch.manual_seed(3)
+    #                 global chosen  local chosen  disagree      local chosen  tie (global chosen)
+    G = torch.tensor([[5., 0, 0], [0, 3., 0], [0, 0, 6.], [1.5, 0, 0], [2., 0, .5]])
+    L = torch.tensor([[2., 1, 0], [0, 9., 1], [8., 0, 0], [4.0, 1, 0], [2., .5, 0]])
+    rows = torch.randn(10, 3)
+    weak, strong = torch.arange(5.).view(-1, 1), torch.arange(5., 10.).view(-1, 1)
+
+    def run(target):
+        s = STRATEGIES.build("fedlabel_flute", StrategyConfig(), 3, beta=0.5, lambda_kl=1.0, l2_lambda=0.0,
+                             kl_target=target)
+        s.global_model, s.local_model, student = Fixed(G), Fixed(L), Table(rows)
+        s.global_model.parameters = lambda recurse=True: iter([rows.clone()])
+        loss, logs = s._unsup_loss(student, None, (weak, strong, torch.tensor([0, 1, 0, 0, 0])))
+        loss.backward()
+        return loss.detach(), logs, student.rows.grad
+
+    pg, pl, q = F.softmax(G, 1), F.softmax(L, 1), F.softmax(rows[:5], 1)
+    expect = {"local": [], "other": []}
+    chose_local = []
+    for i in range(5):
+        vg, vl = pg[i].var(), pl[i].var()
+        chose_local.append(bool(vl > vg))
+        if pg[i].argmax() != pl[i].argmax():
+            continue
+        ratio = min(vg, vl) / max(vg, vl)
+        for name, t in (("local", pl[i]), ("other", pg[i] if vl > vg else pl[i])):
+            expect[name].append(ratio * (t * (t.log() - q[i].log())).sum())
+    assert chose_local == [False, True, True, True, False] and len(expect["other"]) == 4
+    (loss_l, logs_l, _), (loss_o, logs_o, grad_o) = run("local"), run("other")
+    assert torch.allclose(logs_l["loss_kl"], torch.stack(expect["local"]).mean(), atol=1e-6)
+    assert torch.allclose(logs_o["loss_kl"], torch.stack(expect["other"]).mean(), atol=1e-6)
+    assert not torch.allclose(logs_l["loss_kl"], logs_o["loss_kl"])
+    assert grad_o[:5].abs().sum() > 0                                # the KL term trains the student
+    for k in logs_l:                                                 # only the KL term changes
+        if k != "loss_kl":
+            assert torch.allclose(torch.as_tensor(logs_l[k]), torch.as_tensor(logs_o[k])), k
+    assert torch.allclose(loss_o - loss_l, logs_o["loss_kl"] - logs_l["loss_kl"], atol=1e-6)
+
+
+@pytest.mark.parametrize("merge", ["mean", "sum"])
+def test_kl_target_defaults_to_flute_and_changes_training(tmp_path, merge):
+    build = lambda **kw: STRATEGIES.build("fedlabel_flute", StrategyConfig(), 3, **kw)
+    assert build().kl_target == "local" and build(kl_target="other").kl_target == "other"
+    with pytest.raises(ValueError, match="kl_target"):
+        build(kl_target="global")
+
+    def final(sub, **over):
+        exp = Experiment(cfg_for(tmp_path / sub, **{"strategy.params.merge": merge, "strategy.lr": 0.05,
+                                                    "strategy.params.lambda_kl": 1.0, **over}), verbose=False)
+        exp.run()
+        return exp.server.global_state
+    default, local, other = final("a"), final("b", **{"strategy.params.kl_target": "local"}), \
+        final("c", **{"strategy.params.kl_target": "other"})
+    assert all(torch.equal(default[k], local[k]) for k in default)
+    assert any(not torch.equal(local[k], other[k]) for k in local)
+    assert all(torch.isfinite(v).all() for v in other.values() if v.is_floating_point())
+
+
 def test_l2_penalty_is_sum_of_per_tensor_means():
     s = STRATEGIES.build("fedlabel_flute", StrategyConfig(), 3, beta=0.0, l2_lambda=10.0)
     s.global_model = nn.Linear(4, 3)
