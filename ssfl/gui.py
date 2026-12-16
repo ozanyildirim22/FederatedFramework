@@ -2293,6 +2293,21 @@ button:active { transform: scale(.98); }
 /* axis Reset buttons: as tall as the number fields next to them */
 .axes-reset { align-self:stretch; min-height:60px; }
 
+/* cards outside the tinted panels: soft shadow so they lift off the white page */
+.gradio-container { --block-shadow: 0 1px 3px rgba(16,24,40,.08); }
+.dark .gradio-container { --block-shadow: 0 1px 3px rgba(0,0,0,.4); }
+.panel, .panel .block { box-shadow:none !important; }
+/* collapsible sections: navy stripe on the left, bold title */
+.fold { border-left:4px solid var(--ss-navy) !important; background:var(--background-fill-secondary) !important; }
+.dark .fold { border-left-color:#3b82f6 !important; }
+.fold > .label-wrap span { font-weight:600; color:var(--ss-navy); }
+.dark .fold > .label-wrap span { color:#bfdbfe; }
+/* charts: same look as the collapsible sections (navy stripe on the left, light tint) */
+.chart { border-style:solid !important; border-width:1px 1px 1px 4px !important; border-radius:10px !important;
+  border-color:var(--ss-kline) var(--ss-kline) var(--ss-kline) var(--ss-navy) !important;
+  background:var(--background-fill-secondary) !important; }
+.dark .chart { border-left-color:#3b82f6 !important; }
+
 /* KPI cards: label, figure, what it compares to */
 .kpi-grid { display:grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap:8px; }
 .kpi-run { display:flex; align-items:center; gap:8px; font-size:13px; margin:12px 0 8px; }
@@ -2473,7 +2488,7 @@ def build_app():
                                      "RTX PRO class), where CPU augmentation is the bottleneck. On small GPUs "
                                      "(T4, laptops) it gains little. Same augmentations, but not bit-identical "
                                      "to the CPU pipeline: keep it off to reproduce earlier runs.")
-                        with gr.Accordion("Algorithm parameters", open=False):
+                        with gr.Accordion("Algorithm parameters", open=False, elem_classes="fold"):
                             gr.Markdown("Defaults come from the papers. Each run's `config.yaml` records "
                                         "every value it used, defaults included.", elem_classes="muted")
 
@@ -2496,7 +2511,7 @@ def build_app():
                                             param_fields.append((algo, key, kind, comp))
                                 param_groups[algo] = grp
 
-                        with gr.Accordion("Data & augmentation", open=False):
+                        with gr.Accordion("Data & augmentation", open=False, elem_classes="fold"):
                             with gr.Row():
                                 dataset = gr.Dropdown(DATASETS.names(), value=v["data.dataset"], label="Dataset")
                                 partitioner = gr.Dropdown(PARTITIONERS.names(), value=v["data.partitioner"],
@@ -2552,7 +2567,7 @@ def build_app():
                                                       info="0 = none · paper 0.05 · official: share of train")
                                 test_ratio = gr.Number(v["data.test_ratio"], label="Test share (resplit)",
                                                        info="paper 0.15")
-                        with gr.Accordion("Model & local training", open=False):
+                        with gr.Accordion("Model & local training", open=False, elem_classes="fold"):
                             with gr.Row():
                                 model_name = gr.Dropdown(MODELS.names(), value=v["model.name"], label="Model")
                                 norm = gr.Dropdown(["gn", "bn", "none"], value=v["model.norm"],
@@ -2587,7 +2602,7 @@ def build_app():
                                                             "Linux). Check with --bench first")
                             model_params = gr.Code(v["model.params"], language="json",
                                                    label="Model parameters (JSON)", lines=2)
-                        with gr.Accordion("Server & run", open=False):
+                        with gr.Accordion("Server & run", open=False, elem_classes="fold"):
                             with gr.Row():
                                 aggregator = gr.Dropdown(AGGREGATORS.names(), value=v["server.aggregator"],
                                                          label="Aggregator")
@@ -2659,16 +2674,16 @@ def build_app():
                                 acc_plot = gr.LinePlot(_live_acc(ctrl.snapshot()), x="round",
                                                        y="value", color="run", title="Test accuracy",
                                                        y_title="accuracy", y_lim=[0, 1], height=300,
-                                                       color_title="algorithm")
+                                                       color_title="algorithm", elem_classes="chart")
                                 with gr.Row():
                                     loss_plot = gr.LinePlot(_long_frame(ctrl.snapshot(), "train_loss"),
                                                             x="round", y="value", color="run",
                                                             title="Train loss", y_title="loss", height=250,
-                                                            color_title="algorithm")
+                                                            color_title="algorithm", elem_classes="chart")
                                     pl_plot = gr.LinePlot(_pl_frame(ctrl.snapshot()), x="round", y="value",
                                                           color="series", title="Pseudo-label quality",
                                                           y_title="rate", y_lim=[0, 1], height=250,
-                                                          color_title=" ")
+                                                          color_title=" ", elem_classes="chart")
                             # render_children: mount the chart at page load. A chart first mounted
                             # while data is arriving drew its bars without colours.
                             with gr.Tab("Data split", id="partition", render_children=True):
@@ -2721,8 +2736,8 @@ def build_app():
                 grid_plot = gr.LinePlot(_typed([]), x="round", y="value",
                                         color="run", title="Test accuracy of the grid runs", y_lim=[0, 1],
                                         y_title="accuracy",
-                                        height=320)
-                with gr.Accordion("Log", open=False):
+                                        height=320, elem_classes="chart")
+                with gr.Accordion("Log", open=False, elem_classes="fold"):
                     grid_log = gr.Code("", language=None, lines=16, max_lines=16)
 
             # ======================================================== RESULTS
@@ -2749,9 +2764,11 @@ def build_app():
                         with gr.Row():
                             detail_acc = gr.LinePlot(_typed([], "series"), x="round", y="value", color="series",
                                                      title="Accuracy and pseudo-labels", y_lim=[0, 1],
-                                                     y_title="rate", color_title=" ", height=300)
+                                                     y_title="rate", color_title=" ", height=300,
+                                                     elem_classes="chart")
                             detail_loss = gr.LinePlot(_typed([], "series"), x="round", y="value", color="series",
-                                                      title="Losses", y_title="loss", color_title=" ", height=300)
+                                                      title="Losses", y_title="loss", color_title=" ", height=300,
+                                                      elem_classes="chart")
                         with gr.Row():
                             load_btn = gr.Button("↻  Load these settings into Experiment", variant="primary")
                             # data: links instead of gr.DownloadButton (see download_link)
@@ -2775,7 +2792,8 @@ def build_app():
                                               scale=1, min_width=90)
                             curve_reset = gr.Button("↺  Reset", scale=1, min_width=90, elem_classes="axes-reset")
                         curve_plot = gr.LinePlot(_typed([]), x="round",
-                                                 y="value", color="run", height=380)
+                                                 y="value", color="run", height=380,
+                                                 elem_classes="chart")
                     with gr.Tab("Thesis table", id="thesis"):
                         gr.Markdown("One row per algorithm, one column per dataset · labels · α, from finished "
                                     "runs (latest run of each name). Runs repeated with other seeds "
