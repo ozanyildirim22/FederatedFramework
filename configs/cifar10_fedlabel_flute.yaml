@@ -46,6 +46,9 @@ strategy:
     accumulate_grad: true     # FLUTE never clears the gradient between unlabeled steps
     merge: mean               # FLUTE: (w_L + w_U) / 2; sum = the paper's dw_L + dw_U
     kl_target: local          # FLUTE: KL towards w_L; other = the model not chosen for the pseudo-label (paper)
+    confidence_on: probs      # FLUTE: variance of the probabilities; logits = paper
+    kl_view: weak             # FLUTE; strong = paper
+    unsup_reduction: kept     # FLUTE: mean over the samples used; batch = paper
 server:
   aggregator: fedavg          # fedlabel_flute averages its two models itself
   rounds: 1000                # FLUTE: 2000; the paper's CIFAR-10 figures end at 800-1000

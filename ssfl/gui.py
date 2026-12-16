@@ -111,6 +111,12 @@ PARAM_HELP: Dict[str, Tuple[str, Optional[List[str]]]] = {
               "sum = as the paper", ["mean", "sum"]),
     "kl_target": ("Model the KL term pulls towards: local = always the local model, as FLUTE; "
                   "other = the model not chosen for the pseudo-label, as the paper", ["local", "other"]),
+    "confidence_on": ("Confidence = variance of the softmax probabilities (FLUTE) or of the logits (paper)",
+                      ["probs", "logits"]),
+    "kl_view": ("View the trained model sees in the KL term: weak = as FLUTE, strong = as the paper",
+                ["weak", "strong"]),
+    "unsup_reduction": ("Unlabeled loss divided by: kept = the samples used, batch = the whole batch (paper)",
+                        ["kept", "batch"]),
     "lambda0": ("λ₀: scale of the global–local consistency weight", None),
     "sup_epochs": ("τ in epochs on labeled data (Step 1), if sup_steps and Local steps are empty; "
                    "empty = 15 steps", None),

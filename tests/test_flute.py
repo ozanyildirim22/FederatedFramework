@@ -143,6 +143,67 @@ def test_kl_target_defaults_to_flute_and_changes_training(tmp_path, merge):
     assert all(torch.isfinite(v).all() for v in other.values() if v.is_floating_point())
 
 
+#: every option of fedlabel_flute set to the paper
+PAPER = {"merge": "sum", "kl_target": "other", "confidence_on": "logits", "kl_view": "strong",
+         "unsup_reduction": "batch", "lambda_kl": 1.0, "l2_lambda": 0.0, "burn_in": 0, "accumulate_grad": False}
+
+
+@pytest.mark.parametrize("beta", [0.0, 0.5])
+def test_paper_options_give_the_loss_of_fedlabel(beta):
+    torch.manual_seed(1)
+    n, k = 64, 4
+    G, rows = 2 * torch.randn(n, k), torch.randn(2 * n, k)           # rows: weak view, then strong view
+    L = G + 1.5 * torch.randn(n, k)                                  # the two models often agree
+    weak, strong = torch.arange(float(n)).view(-1, 1), torch.arange(float(n), 2. * n).view(-1, 1)
+    y = torch.randint(k, (n,))
+
+    def run(name, **params):
+        s = STRATEGIES.build(name, StrategyConfig(), k, beta=beta, **params)
+        s.global_model, s.local_model, student = Fixed(G), Fixed(L), Table(rows.clone())
+        if name == "fedlabel_flute":
+            s.global_model.parameters = lambda recurse=True: iter([rows.clone()])
+        loss, logs = s._unsup_loss(student, None, (weak, strong, y))
+        loss.backward()
+        return loss.detach(), logs, student.rows.grad
+    (a, la, ga), (b, lb, gb) = run("fedlabel_flute", **PAPER), run("fedlabel", lambda0=1.0)
+    assert torch.allclose(a, b, atol=1e-6) and torch.allclose(ga, gb, atol=1e-7)
+    for key in ("loss_unsup", "loss_kl", "mask_rate", "local_selected", "kl_rate", "_pl_correct", "_used_unlabeled"):
+        assert float(la[key]) == pytest.approx(float(lb[key]), abs=1e-5), key
+    assert 0 < float(la["kl_rate"]) < float(la["mask_rate"]) and 0 < float(la["local_selected"]) < 1
+    assert (float(la["mask_rate"]) < 1) == (beta > 0)
+    assert ga[:n].abs().sum() == 0                                   # the student never sees the weak view
+    for key, flute in (("confidence_on", "probs"), ("kl_view", "weak"), ("unsup_reduction", "kept"),
+                       ("kl_target", "local")):                      # each option matters
+        assert not torch.allclose(run("fedlabel_flute", **{**PAPER, key: flute})[0], b, atol=1e-5), key
+
+
+@pytest.mark.parametrize("device", ["cpu", "gpu"])
+def test_paper_options_train_the_same_model_as_fedlabel(tmp_path, device):
+    """Two rounds only: later the rounding differences (~1e-7) grow by themselves, as they also do
+    between two ``fedlabel`` runs whose initial weights differ by 1e-7."""
+    def final(sub, name, params):
+        cfg = cfg_for(tmp_path / sub, **{"strategy.lr": 0.05, "server.rounds": 2, "data.augment_device": device})
+        cfg.strategy.name = name
+        cfg.strategy.params = {"beta": 0.0, "sup_steps": 5, "unsup_steps": 3, **params}
+        exp = Experiment(cfg, verbose=False)
+        hist = exp.run()
+        return exp.server.global_state, hist[-1]
+    (a, ha), (b, hb) = final("a", "fedlabel_flute", PAPER), final("b", "fedlabel", {"lambda0": 1.0})
+    assert ha["train_kl_rate"] > 0
+    for key in a:
+        assert torch.allclose(a[key].float(), b[key].float(), atol=1e-5), key
+    assert ha["test_acc"] == pytest.approx(hb["test_acc"], abs=1e-6)
+    flute, _ = final("c", "fedlabel_flute", {"burn_in": 0})
+    assert any(not torch.allclose(a[key].float(), flute[key].float(), atol=1e-5) for key in a)
+
+
+@pytest.mark.parametrize("name,flute", [("confidence_on", "probs"), ("kl_view", "weak"), ("unsup_reduction", "kept")])
+def test_new_options_default_to_flute_and_reject_other_values(name, flute):
+    assert getattr(STRATEGIES.build("fedlabel_flute", StrategyConfig(), 3), name) == flute
+    with pytest.raises(ValueError, match=name):
+        STRATEGIES.build("fedlabel_flute", StrategyConfig(), 3, **{name: "other_value"})
+
+
 def test_l2_penalty_is_sum_of_per_tensor_means():
     s = STRATEGIES.build("fedlabel_flute", StrategyConfig(), 3, beta=0.0, l2_lambda=10.0)
     s.global_model = nn.Linear(4, 3)
