@@ -89,6 +89,8 @@ PRESET_INFO = {
     "organamnist_fedlabel_test1.yaml": ("", "OrganAMNIST (test1)", "test1 settings · 3 of 10 clients · fast"),
     "cifar10_fedlabel_test1.yaml": ("", "CIFAR-10 (test1)", "test1 settings · batch 20 · fast"),
     "cifar10_fedlabel_flute.yaml": ("", "CIFAR-10 (FLUTE)", "Microsoft FLUTE settings · batch 64 · BatchNorm"),
+    "cifar10_fedlabel_flute_paper_mean.yaml": ("", "CIFAR-10 (FLUTE, paper options)",
+                                               "FedLabel as in the paper, but merge: mean"),
 }
 
 #: parameter -> (help text, choices or None)

@@ -1,0 +1,54 @@
+# CIFAR-10: fedlabel_flute with every algorithm option set to the paper (Cho et al., ICCV 2023)
+# except the server step, which stays FLUTE's mean of the two models (merge: mean).
+# Data, model and optimizer settings are those of cifar10_fedlabel_flute.yaml; 800 rounds and
+# Fast GPU mode, as in the runs of December 2026.
+name: cifar10_fedlabel_flute_paper_mean
+seed: 42
+device: auto
+data:
+  dataset: cifar10
+  root: ./data
+  partitioner: dirichlet_hsu  # Hsu et al.: every client gets the same number of images (FLUTE: unequal sizes)
+  alpha: 0.1                  # FLUTE
+  labeled_ratio: 0.2          # FLUTE
+  batch_size: 64              # FLUTE (our other presets: 20)
+  unlabeled_batch_ratio: 1    # FLUTE: 64 unlabeled images per step
+  aug_policy: standard        # FLUTE: flip + crop on the labeled and weak views
+  randaugment_n: 1            # FLUTE
+  randaugment_m: 10           # FLUTE
+  augment_device: gpu         # Fast GPU mode
+  freeze_aug: true            # FLUTE: images are augmented once and stored
+model:
+  name: resnet34
+  norm: bn                    # FLUTE
+  params:
+    zero_init_residual: false # FLUTE: PyTorch's own init
+strategy:
+  name: fedlabel_flute
+  local_steps: 30             # for FedAvg etc. with this preset: as many steps as sup_steps
+  lr: 0.003                   # FLUTE
+  momentum: 0.0               # FLUTE
+  weight_decay: 0.0           # FLUTE
+  grad_clip: null             # FLUTE
+  precision: bf16             # Fast GPU mode
+  cudnn_benchmark: true
+  params:
+    beta: 0.3                 # paper appendix: 0.3-0.5 best
+    lambda_kl: 1.0            # paper: lambda_0
+    lambda_u: 1.0             # paper
+    l2_lambda: 0.0            # paper: no such penalty
+    sup_steps: 30
+    unsup_steps: 10
+    burn_in: 0                # paper: unlabeled training from round 1
+    accumulate_grad: false    # paper: normal SGD
+    merge: mean               # NOT the paper (sum): half of dw_L + dw_U, as FLUTE
+    kl_target: other          # paper: the model not chosen for the pseudo-label
+    confidence_on: logits     # paper: variance of the logits
+    kl_view: strong           # paper
+    unsup_reduction: batch    # paper, eq. 8-9
+server:
+  aggregator: fedavg          # fedlabel_flute averages its two models itself
+  rounds: 800
+  num_clients: 100            # FLUTE
+  client_fraction: 0.1        # FLUTE: 10 clients per round
+  eval_every: 5

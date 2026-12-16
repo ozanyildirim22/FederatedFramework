@@ -441,6 +441,18 @@ def test_flute_preset_and_grid():
     assert all(n.endswith("_flute_hsu") for n, _ in runs)           # not mixed up with the old split
 
 
+def test_paper_mean_preset_changes_only_the_algorithm_options():
+    cfg = ExperimentConfig.from_yaml("configs/cifar10_fedlabel_flute_paper_mean.yaml")
+    flute = ExperimentConfig.from_yaml("configs/cifar10_fedlabel_flute.yaml")
+    assert cfg.strategy.params == {"beta": 0.3, "lambda_u": 1.0, "sup_steps": 30, "unsup_steps": 10,
+                                   **PAPER, "merge": "mean"}
+    STRATEGIES.build(cfg.strategy.name, cfg.strategy, 10, **cfg.strategy.params)
+    assert (cfg.data.augment_device, cfg.strategy.precision, cfg.server.rounds) == ("gpu", "bf16", 800)
+    cfg.data.augment_device, flute.data.augment_device = "gpu", "gpu"
+    assert cfg.data == flute.data and cfg.model == flute.model
+    assert (cfg.strategy.lr, cfg.strategy.momentum) == (flute.strategy.lr, flute.strategy.momentum)
+
+
 def test_paper_fedlabel_is_unchanged():
     s = STRATEGIES.build("fedlabel", StrategyConfig(), 10)
     assert type(s).__name__ == "FedLabel" and s.beta == 0.5 and s.unsup_reduction == "batch"
