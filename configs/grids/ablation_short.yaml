@@ -1,0 +1,40 @@
+# FedLabel (FLUTE) ablation, part 1 of 2: the 7 shorter runs (first Colab).
+# Base: configs/organamnist_fedlabel_flute.yaml (OrganAMNIST, 5 % labels, alpha 1, seed 30), which is
+# the runs_cal run QL_organ_fedlabelflute_l0p05_a1_stdfrz_hp_r18_off (seeds 30/31/32: 77.5/81.8/79.4,
+# mean of the last 100 rounds). Every run changes one setting of the base; runs are listed from the
+# shortest to the longest. Results go to their own Drive folder, runs_ablation.
+#   python -m ssfl --grid configs/grids/ablation_short.yaml --dry-run
+# GUI: Thesis grid tab, grid file ablation_short.yaml.
+# Run names: organamnist_fedlabel_flute_l0p05_a1_<tag>.
+
+common:
+  output_dir: /content/drive/MyDrive/ssfl/runs_ablation
+  data.root: /content/drive/MyDrive/ssfl/data
+
+algorithms:
+  fedlabel_flute:             # the base (FLUTE) settings; each experiment changes one of them
+    beta: 0.3
+    lambda_kl: 0.05
+    lambda_u: 1.0
+    l2_lambda: 10.0
+    sup_steps: 30
+    unsup_steps: 10
+    burn_in: 50
+    accumulate_grad: true
+    selection: adaptive
+
+experiments:
+  # tau: 5 supervised steps (base 30)
+  - {config: configs/organamnist_fedlabel_flute.yaml, tag: abl_tau5, algorithm_params: {fedlabel_flute: {sup_steps: 5}}}
+  # tau: 15 supervised steps
+  - {config: configs/organamnist_fedlabel_flute.yaml, tag: abl_tau15, algorithm_params: {fedlabel_flute: {sup_steps: 15}}}
+  # beta (threshold): 0.9 (base 0.3)
+  - {config: configs/organamnist_fedlabel_flute.yaml, tag: abl_b0p9, algorithm_params: {fedlabel_flute: {beta: 0.9}}}
+  # beta: 0.7
+  - {config: configs/organamnist_fedlabel_flute.yaml, tag: abl_b0p7, algorithm_params: {fedlabel_flute: {beta: 0.7}}}
+  # beta: 0.5
+  - {config: configs/organamnist_fedlabel_flute.yaml, tag: abl_b0p5, algorithm_params: {fedlabel_flute: {beta: 0.5}}}
+  # model selection: always the local model w_L
+  - {config: configs/organamnist_fedlabel_flute.yaml, tag: abl_sel_local, algorithm_params: {fedlabel_flute: {selection: local}}}
+  # model selection: always the global model W_t
+  - {config: configs/organamnist_fedlabel_flute.yaml, tag: abl_sel_global, algorithm_params: {fedlabel_flute: {selection: global}}}

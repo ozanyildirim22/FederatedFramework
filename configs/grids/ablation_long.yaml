@@ -1,0 +1,40 @@
+# FedLabel (FLUTE) ablation, part 2 of 2: the 7 longer runs (second Colab).
+# Base: configs/organamnist_fedlabel_flute.yaml (OrganAMNIST, 5 % labels, alpha 1, seed 30), which is
+# the runs_cal run QL_organ_fedlabelflute_l0p05_a1_stdfrz_hp_r18_off (seeds 30/31/32: 77.5/81.8/79.4,
+# mean of the last 100 rounds). Every run changes one setting of the base; runs are listed from the
+# shortest to the longest. Results go to their own Drive folder, runs_ablation.
+#   python -m ssfl --grid configs/grids/ablation_long.yaml --dry-run
+# GUI: Thesis grid tab, grid file ablation_long.yaml.
+# Run names: organamnist_fedlabel_flute_l0p05_a1_<tag>.
+
+common:
+  output_dir: /content/drive/MyDrive/ssfl/runs_ablation
+  data.root: /content/drive/MyDrive/ssfl/data
+
+algorithms:
+  fedlabel_flute:             # the base (FLUTE) settings; each experiment changes one of them
+    beta: 0.3
+    lambda_kl: 0.05
+    lambda_u: 1.0
+    l2_lambda: 10.0
+    sup_steps: 30
+    unsup_steps: 10
+    burn_in: 50
+    accumulate_grad: true
+    selection: adaptive
+
+experiments:
+  # lambda_kl: 0 = no consistency (KL) term (base 0.05)
+  - {config: configs/organamnist_fedlabel_flute.yaml, tag: abl_kl0, algorithm_params: {fedlabel_flute: {lambda_kl: 0.0}}}
+  # lambda_kl: 0.5
+  - {config: configs/organamnist_fedlabel_flute.yaml, tag: abl_kl0p5, algorithm_params: {fedlabel_flute: {lambda_kl: 0.5}}}
+  # lambda_kl: 1 (the paper's lambda_0)
+  - {config: configs/organamnist_fedlabel_flute.yaml, tag: abl_kl1, algorithm_params: {fedlabel_flute: {lambda_kl: 1.0}}}
+  # no L2 penalty towards W_t (FLUTE only, not in the paper)
+  - {config: configs/organamnist_fedlabel_flute.yaml, tag: abl_l2_0, algorithm_params: {fedlabel_flute: {l2_lambda: 0.0}}}
+  # normal SGD in the unlabeled steps (FLUTE: accumulated gradients)
+  - {config: configs/organamnist_fedlabel_flute.yaml, tag: abl_noacc, algorithm_params: {fedlabel_flute: {accumulate_grad: false}}}
+  # no burn-in: unlabeled training from round 1 (FLUTE: 50 rounds)
+  - {config: configs/organamnist_fedlabel_flute.yaml, tag: abl_burnin0, algorithm_params: {fedlabel_flute: {burn_in: 0}}}
+  # tau: 50 supervised steps
+  - {config: configs/organamnist_fedlabel_flute.yaml, tag: abl_tau50, algorithm_params: {fedlabel_flute: {sup_steps: 50}}}

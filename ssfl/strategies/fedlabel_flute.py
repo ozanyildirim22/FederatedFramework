@@ -61,14 +61,21 @@ class FedLabelFlute(Strategy):
     burn_in          first rounds without unlabeled training (``burnout_round``).
     accumulate_grad  True = as FLUTE; False = clear the gradient every step (normal SGD).
                      With True, ``strategy.momentum`` applies to stage 1 only.
+    selection        which model gives the pseudo-label: ``adaptive`` = the more confident one
+                     (FLUTE and the paper); ``local`` = always ``w_L``; ``global`` = always ``W_t``
+                     (ablation, the paper's Table 1). Only the choice changes: the threshold, the KL
+                     term and its ratio stay as above.
     """
 
     needs_global_model = True
 
     def __init__(self, cfg, num_classes, beta: float = 0.3, lambda_kl: float = 0.05, lambda_u: float = 1.0,
                  l2_lambda: float = 10.0, sup_steps: int = 30, unsup_steps: int = 10, burn_in: int = 50,
-                 accumulate_grad: bool = True, **params):
+                 accumulate_grad: bool = True, selection: str = "adaptive", **params):
         super().__init__(cfg, num_classes, **params)
+        if selection not in ("adaptive", "local", "global"):
+            raise ValueError(f"fedlabel_flute: unknown selection '{selection}' (adaptive | local | global)")
+        self.selection = selection
         self.beta, self.lambda_kl, self.lambda_u = float(beta), float(lambda_kl), float(lambda_u)
         self.l2_lambda = float(l2_lambda)
         self.sup_steps, self.unsup_steps, self.burn_in = int(sup_steps), int(unsup_steps), int(burn_in)
@@ -125,7 +132,10 @@ class FedLabelFlute(Strategy):
             s_g, s_l = self.global_model(u_w).float(), self.local_model(u_w).float()
             p_g, p_l = F.softmax(s_g, dim=1), F.softmax(s_l, dim=1)
             h_g, h_l = p_g.var(dim=1), p_l.var(dim=1)
-            use_local = h_l > h_g                            # tie -> global model
+            if self.selection == "adaptive":
+                use_local = h_l > h_g                        # tie -> global model
+            else:                                            # ablation: always the same model
+                use_local = torch.full_like(h_l, self.selection == "local", dtype=torch.bool)
             top, pseudo = torch.where(use_local[:, None], p_l, p_g).max(dim=1)
             kept = top > self.beta
             ratio = torch.minimum(h_g, h_l) / torch.maximum(h_g, h_l).clamp_min(1e-12)
