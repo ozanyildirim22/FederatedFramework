@@ -1528,7 +1528,7 @@ def load_run(run_dir: Path) -> Optional[Dict[str, Any]]:
     csv_path = Path(run_dir) / "metrics.csv"
     meta = _run_meta(Path(run_dir))
     try:
-        df = pd.read_csv(csv_path)
+        df = pd.read_csv(csv_path, float_precision="round_trip")
         meta["mtime"] = csv_path.stat().st_mtime
     except Exception:  # noqa: BLE001 - missing / half-written file
         return None
@@ -1762,7 +1762,7 @@ def run_file_links(run_dir: Optional[Path]) -> List[str]:
 
 def detail_frames(run_dir: Path) -> Tuple[pd.DataFrame, pd.DataFrame]:
     try:
-        df = pd.read_csv(run_dir / "metrics.csv")
+        df = pd.read_csv(run_dir / "metrics.csv", float_precision="round_trip")
     except Exception:  # noqa: BLE001
         return _typed([], "series"), _typed([], "series")
 
@@ -1915,7 +1915,7 @@ def run_curves(runs_dir: str, names: Sequence[str], metric: str) -> pd.DataFrame
         p = root / name / "metrics.csv"
         if not p.exists():
             continue
-        df = pd.read_csv(p)
+        df = pd.read_csv(p, float_precision="round_trip")
         if metric not in df:
             continue
         d = df.dropna(subset=[metric])
