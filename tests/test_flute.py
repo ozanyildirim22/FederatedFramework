@@ -327,3 +327,20 @@ def test_selection_ablation_always_uses_one_model(selection, expect_local):
 def test_selection_rejects_unknown_value():
     with pytest.raises(ValueError):
         STRATEGIES.build("fedlabel_flute", StrategyConfig(), 3, selection="both")
+
+
+def test_pathmnist_flute_preset_matches_organamnist_except_dataset_and_augmentation():
+    from dataclasses import asdict
+    from ssfl.grid import expand_grid
+    path = asdict(ExperimentConfig.from_yaml("configs/pathmnist_fedlabel_flute.yaml"))
+    organ = asdict(ExperimentConfig.from_yaml("configs/organamnist_fedlabel_flute.yaml"))
+    assert (path["data"]["dataset"], path["data"]["aug_policy"]) == ("pathmnist", "pathology")
+    assert path["data"]["holdout"] == "official"
+    for cfg in (path, organ):
+        cfg["name"] = None
+        cfg["data"]["dataset"] = cfg["data"]["aug_policy"] = None
+    assert path == organ
+    runs = expand_grid("configs/grids/pathmnist_flute.yaml")
+    assert len(runs) == 30
+    assert all(r[-1].data.dataset == "pathmnist" and r[-1].data.aug_policy == "pathology" for r in runs)
+    assert sorted({r[-1].seed for r in runs}) == [30, 31, 32]

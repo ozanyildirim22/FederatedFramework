@@ -1,0 +1,25 @@
+# PathMNIST main table: the same 30 runs as the OrganAMNIST runs_cal table (QL_organ_fedlabelflute_* and
+# QO_organ_fedavgflute_*), with configs/pathmnist_fedlabel_flute.yaml.
+#   FedLabel (FLUTE): 5 % / 20 % labels x alpha 0.1 / 1 x seeds 30 / 31 / 32  = 12 runs
+#   FedAvg  (FLUTE): 5 % / 20 % / 100 % labels x alpha 0.1 / 1 x seeds 30 / 31 / 32 = 18 runs
+# Every experiment runs with seed 30 first, then 31, then 32 (complete tables if stopped early).
+# Results go to their own Drive folder, runs_path.
+#   python -m ssfl --grid configs/grids/pathmnist_flute.yaml --dry-run
+# GUI: Thesis grid tab, grid file pathmnist_flute.yaml.
+
+seeds: [30, 31, 32]
+
+common:
+  output_dir: /content/drive/MyDrive/ssfl/runs_path
+  data.root: /content/drive/MyDrive/ssfl/data
+
+algorithms:
+  fedlabel_flute: {beta: 0.3, lambda_kl: 0.05, lambda_u: 1.0, l2_lambda: 10.0, sup_steps: 30,
+                   unsup_steps: 10, burn_in: 50, accumulate_grad: true, selection: adaptive}
+  fedavg_flute: {}
+
+experiments:
+  - {config: configs/pathmnist_fedlabel_flute.yaml, algorithms: [fedlabel_flute],
+     labeled_ratio: [0.05, 0.2], alpha: [0.1, 1.0]}
+  - {config: configs/pathmnist_fedlabel_flute.yaml, algorithms: [fedavg_flute],
+     labeled_ratio: [0.05, 0.2, 1.0], alpha: [0.1, 1.0]}
