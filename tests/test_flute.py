@@ -307,3 +307,23 @@ def test_fedavg_flute_options(tmp_path):
     with pytest.raises(ValueError, match="desired_max_samples"):
         STRATEGIES.build("fedavg_flute", StrategyConfig(), 3, desired_max_samples=0)
     assert "test_acc" in Experiment(_avg_cfg(tmp_path), verbose=False).run()[-1]
+
+
+@pytest.mark.parametrize("selection, expect_local", [("local", 1.0), ("global", 0.0)])
+def test_selection_ablation_always_uses_one_model(selection, expect_local):
+    G = torch.tensor([[5., 0, 0], [0, 1., 0], [3., 0, 0]])
+    L = torch.tensor([[1., 0, 0], [0, 6., 0], [0, 0, 3.]])
+    s = STRATEGIES.build("fedlabel_flute", StrategyConfig(), 3, beta=0.0, l2_lambda=0.0, selection=selection)
+    s.global_model, s.local_model = Fixed(G), Fixed(L)
+    s.global_model.parameters = lambda recurse=True: iter([torch.zeros(6, 3)])
+    student = Table(torch.zeros(6, 3))
+    weak, strong = torch.arange(3.).view(-1, 1), torch.arange(3., 6.).view(-1, 1)
+    _, logs = s._unsup_loss(student, None, (weak, strong, torch.tensor([0, 1, 2])))
+    assert float(logs["local_selected"]) == expect_local
+    want = (L if selection == "local" else G).argmax(dim=1)
+    assert float(logs["_pl_correct"]) == float((want == torch.tensor([0, 1, 2])).sum())
+
+
+def test_selection_rejects_unknown_value():
+    with pytest.raises(ValueError):
+        STRATEGIES.build("fedlabel_flute", StrategyConfig(), 3, selection="both")

@@ -1,0 +1,58 @@
+# OrganAMNIST with the settings of the FLUTE runs of December 2026 (runs_cal,
+# QL_organ_fedlabelflute_*_stdfrz_hp_r18_off): Microsoft FLUTE's FedLabels settings
+# (see configs/cifar10_fedlabel_flute.yaml) with OrganAMNIST's cross-silo setup.
+# 5 % labels, alpha = 1, seed 30: the base of the ablation grids (configs/grids/ablation_*.yaml).
+name: organamnist_fedlabel_flute
+seed: 30
+device: auto
+data:
+  dataset: organamnist
+  root: ./data
+  image_size: 28
+  partitioner: dirichlet_hsu_prior
+  alpha: 1.0
+  min_samples_per_client: 10
+  labeled_ratio: 0.05
+  batch_size: 64              # FLUTE
+  unlabeled_batch_ratio: 1    # FLUTE: 64 unlabeled images per step
+  strong_aug: randaugment
+  labeled_aug: weak
+  aug_policy: standard        # FLUTE: flip + crop
+  augment_device: gpu         # Fast GPU mode
+  randaugment_n: 1            # FLUTE
+  randaugment_m: 10           # FLUTE
+  freeze_aug: true            # FLUTE: images are augmented once and stored
+  split: random
+  holdout: official           # MedMNIST's official test split
+model:
+  name: resnet18
+  norm: bn                    # FLUTE
+  params:
+    zero_init_residual: false # FLUTE: PyTorch's own init
+strategy:
+  name: fedlabel_flute
+  local_steps: 30
+  optimizer: sgd
+  lr: 0.003                   # FLUTE
+  momentum: 0.0               # FLUTE
+  weight_decay: 0.0           # FLUTE
+  grad_clip: null             # FLUTE
+  precision: bf16             # Fast GPU mode
+  cudnn_benchmark: true
+  params:
+    beta: 0.3                 # FLUTE: thre
+    lambda_kl: 0.05           # FLUTE: vat_consis
+    lambda_u: 1.0
+    l2_lambda: 10.0           # FLUTE
+    sup_steps: 30             # FLUTE: train_ep
+    unsup_steps: 10           # FLUTE: unsuptrain_ep
+    burn_in: 50               # FLUTE: burnout_round
+    accumulate_grad: true     # FLUTE
+    selection: adaptive
+server:
+  aggregator: fedavg
+  rounds: 800
+  num_clients: 10
+  client_fraction: 0.3
+  eval_every: 5
+  checkpoint_every: 25
