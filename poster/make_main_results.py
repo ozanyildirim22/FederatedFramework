@@ -7,7 +7,7 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
 OURS, BASE, INK, INK2, GRID = "#257de0", "#f47230", "#191919", "#666666", "#e6e6e6"
-plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 19, "axes.edgecolor": INK2,
+plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 21, "axes.edgecolor": INK2,
                      "xtick.color": INK, "ytick.color": INK2, "axes.labelcolor": INK})
 # (group label, FedLabel seeds, FedAvg seeds, FedAvg 100 % labeled seeds)
 G = [
@@ -18,27 +18,27 @@ G = [
     ("CIFAR-10\nα = 0.1",   [38.42, 42.33, 39.37], [31.36, 33.50, 32.74], [44.02, 48.06, 45.67]),
     ("CIFAR-10\nα = 1",     [45.28, 43.65, 45.20], [41.59, 42.69, 42.44], [60.44, 61.23, 60.24]),
 ]
-fig, ax = plt.subplots(figsize=(11, 7.4))
+fig, ax = plt.subplots(figsize=(11, 9.2))
 w = 0.36
 for i, (lab, fl, fa, full) in enumerate(G):
     for x, v, col in ((i - w / 2 - 0.01, fa, BASE), (i + w / 2 + 0.01, fl, OURS)):
         m, s = S.mean(v), S.stdev(v)
         ax.bar(x, m, w, color=col, zorder=2)
         ax.errorbar(x, m, s, color=INK, lw=1.4, capsize=4, zorder=3)
-        ax.text(x, 3, f"{m:.1f}", ha="center", va="bottom", fontsize=17, rotation=90, color="white", fontweight="bold", zorder=5)
+        ax.text(x, 3, f"{m:.1f}", ha="center", va="bottom", fontsize=19, rotation=90, color="white", fontweight="bold", zorder=5)
     u = S.mean(full)
     ax.plot([i - w - 0.06, i + w + 0.06], [u, u], color=INK, lw=2, ls=(0, (3, 2)), zorder=4)
 ax.set_xticks(range(len(G))); ax.set_xticklabels([g[0].split("\n")[1] for g in G], fontsize=16)
 for j, name in enumerate(("OrganAMNIST", "PathMNIST", "CIFAR-10")):
     ax.text(2 * j + 0.5, -0.13, name, transform=ax.get_xaxis_transform(), ha="center", va="top",
-            fontsize=18, fontweight="bold", color=INK)
+            fontsize=21, fontweight="bold", color=INK)
 ax.set_ylabel("Test accuracy (%)"); ax.set_ylim(0, 100)
 ax.grid(axis="y", color=GRID); ax.set_axisbelow(True)
 for s in ("top", "right"): ax.spines[s].set_visible(False)
 ax.tick_params(axis="x", length=0)
 ax.legend(handles=[Patch(color=BASE, label="FedAvg (labeled data only)"), Patch(color=OURS, label="FedLabel (ours)"),
                    Line2D([], [], color=INK, lw=2, ls=(0, (3, 2)), label="FedAvg, 100 % labeled (upper bound)")],
-          loc="upper center", bbox_to_anchor=(0.5, 1.2), ncol=2, frameon=False, fontsize=17)
+          loc="upper center", bbox_to_anchor=(0.5, 1.2), ncol=2, frameon=False, fontsize=18.5)
 fig.tight_layout(rect=(0, 0.04, 1, 1))
 for ext in ("pdf", "png"):
     fig.savefig(f"/home/user/FederatedFramework/poster/figures/main_results.{ext}", dpi=300 if ext == "png" else None)
