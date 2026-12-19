@@ -78,7 +78,6 @@
     {\color{navy}\fontsize{72}{86}\selectfont\bfseries
       IMPLEMENTATION AND EVALUATION OF A\\[0.15em] SEMI-SUPERVISED FEDERATED LEARNING ALGORITHM\par}
     \vspace{0.5em}
-    {\color{ink2}\LARGE FedLabel: selecting between local and global knowledge when labels are scarce\par}
     \vspace{1.1em}
     {\color{ink}\Large
       \begin{tabular}{c@{\hspace{5em}}c}
@@ -173,7 +172,7 @@
     \node[fb] (a) {\textbf{Config}\\ YAML / GUI};
     \node[fb, right=0.9cm of a] (b) {\textbf{Data}\\ non-IID split};
     \node[fb, right=0.9cm of b] (c) {\textbf{Clients}\\ local training};
-    \node[fb, right=0.9cm of c] (d) {\textbf{Server}\\ aggregation};
+    \node[fb, right=0.9cm of c] (d) {\textbf{Server}\\ averaging};
     \node[fb, right=0.9cm of d] (e) {\textbf{Results}\\ metrics, curves};
     \draw[arr] (a) -- (b); \draw[arr] (b) -- (c);
     \draw[arr] ([yshift=4mm]c.east) -- ([yshift=4mm]d.west);
@@ -326,11 +325,14 @@
   \end{enumerate}
 }
 
-\block{CONCLUSION}{
+\block{CONCLUSIONS}{
   \begin{itemize}
-    \item Unlabeled data + FedLabel: \textbf{+8 to +16 points} over FedAvg on medical images.
-    \item \textbf{Local knowledge is the key} under non-IID data.
-    \item \textbf{Future:} other label scenarios, real hospital splits.
+    \item Using unlabeled data with FedLabel gives \textbf{+8 to +16 points over FedAvg} on medical
+          data and generalises to a \textbf{new dataset, PathMNIST}.
+    \item The ablation shows that \textbf{local knowledge is the key ingredient}: global-only
+          pseudo-labeling breaks down under strong heterogeneity.
+    \item \textbf{Future work:} other SSFL scenarios (labels only at the server or some clients),
+          more realistic medical partitions, comparison with FedMatch / FedTriNet.
   \end{itemize}
 }
 
