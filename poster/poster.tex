@@ -4,7 +4,7 @@
 %  Figures are in figures/ ; they are redrawn by the make_*.py scripts.
 % =====================================================================
 \documentclass[25pt, a0paper, portrait, margin=0mm, innermargin=14mm,
-               blockverticalspace=14mm, colspace=12mm, subcolspace=6mm]{tikzposter}
+               blockverticalspace=11mm, colspace=12mm, subcolspace=6mm]{tikzposter}
 
 \usepackage[T1]{fontenc}
 \usepackage[utf8]{inputenc}
@@ -14,6 +14,7 @@
 \usepackage{booktabs, multirow, array, colortbl}
 \usepackage{graphicx}
 \usepackage{enumitem}
+\usepackage{multicol}
 \usetikzlibrary{arrows.meta, positioning, calc, fit, shapes.geometric}
 
 % ---------------------------------------------------------------- colours
@@ -65,7 +66,7 @@
 
 \setlist[itemize]{leftmargin=1.2em, itemsep=0.5em, topsep=0.4em, label={\color{accent}$\bullet$}}
 \newcommand{\tech}[2]{\begin{minipage}[t]{0.13\linewidth}\centering
-  \includegraphics[height=3.2cm]{figures/tech/#1.pdf}\\[0.35em]{\normalsize\bfseries\color{ink}#2}\end{minipage}}
+  \includegraphics[height=2.2cm]{figures/tech/#1.pdf}\\[0.35em]{\normalsize\bfseries\color{ink}#2}\end{minipage}}
 \newcommand{\hl}[1]{{\color{accent}\textbf{#1}}}
 \newcommand{\sectitle}[1]{\vspace{0.4em}{\large\color{navy}\textbf{#1}}\par\vspace{0.2em}}
 
@@ -75,10 +76,9 @@
     \includegraphics[width=0.92\linewidth]{figures/logo_marmara.png}
   \end{minipage}%
   \begin{minipage}[c]{0.70\linewidth}\centering
-    {\color{navy}\fontsize{72}{86}\selectfont\bfseries
+    {\color{navy}\fontsize{56}{68}\selectfont\bfseries
       IMPLEMENTATION AND EVALUATION OF A\\[0.15em] SEMI-SUPERVISED FEDERATED LEARNING ALGORITHM\par}
-    \vspace{0.5em}
-    \vspace{1.1em}
+    \vspace{0.9em}
     {\color{ink}\Large
       \begin{tabular}{c@{\hspace{5em}}c}
         \textbf{Azra Çetintürk} & \textbf{Ozan Yıldırım}\\
@@ -95,7 +95,7 @@
 }
 \title{}\author{}\institute{}
 \definetitlestyle{ProjectTitle}{width=\paperwidth, roundedcorners=0, linewidth=0pt, innersep=16mm,
-  titletotopverticalspace=0mm, titletoblockverticalspace=14mm}{
+  titletotopverticalspace=0mm, titletoblockverticalspace=11mm}{
   \fill[white] (\titleposleft,\titleposbottom) rectangle (\titleposright,\titlepostop);
   \fill[navy] (\titleposleft,\titleposbottom) rectangle (\titleposright,\titleposbottom+6mm);
 }
@@ -133,9 +133,9 @@
   \end{center}
   \vspace{0.2em}
   \begin{itemize}
-    \item \textbf{Privacy:} raw data never leaves the client (Federated Learning [2]).
-    \item \textbf{Few labels:} every client has only \hl{5--20\,\% labeled} data (``Case 1'' [3]).
-    \item \textbf{Non-IID:} every client sees a different class mix.
+    \item \textbf{Privacy:} data never leaves the client [2].
+    \item \textbf{Few labels:} only \hl{5--20\,\% labeled} (``Case 1'' [3]).
+    \item \textbf{Non-IID:} different class mix per client.
   \end{itemize}
 }
 
@@ -163,7 +163,7 @@
   {\normalsize Dirichlet non-IID split ($\alpha = 0.1$ strong, $\alpha = 1$ mild) $\cdot$ 800 rounds $\cdot$ 3 seeds $\cdot$ FLUTE settings [6].\par}
 }
 
-\block{OUR FRAMEWORK: SSFL Studio}{
+\block{OUR FRAMEWORK \& TECHNOLOGIES USED}{
   \begin{center}
   \begin{tikzpicture}[font=\normalsize, >={Stealth[length=4mm]},
       fb/.style={draw=navy, line width=1.2pt, rounded corners=6pt, fill=soft, align=center,
@@ -187,14 +187,25 @@
   \vspace{-0.4em}
   {\small Web GUI (Gradio): pick a scenario and algorithms, launch or queue runs on Colab GPUs,
   follow live accuracy and compare results. Strategies, datasets and models are plug-in modules.\par}
+  \vspace{0.6em}
+  {\color{navy}\bfseries Built with:}\par\vspace{0.3em}
+  \noindent\tech{python}{Python}\hfill\tech{pytorch}{PyTorch}\hfill\tech{gradio}{Gradio}\hfill
+  \tech{googlecolab}{Colab}\hfill\tech{github}{GitHub}\hfill\tech{latex}{\LaTeX}\hfill\tech{claude}{Claude}
 }
 
 
-\block{TECHNOLOGIES USED}{
-  \vspace{0.3em}
-  \noindent\tech{python}{Python}\hfill\tech{pytorch}{PyTorch}\hfill\tech{gradio}{Gradio}\hfill
-  \tech{googlecolab}{Colab}\hfill\tech{github}{GitHub}\hfill\tech{latex}{\LaTeX}\hfill\tech{claude}{Claude}
-  \vspace{0.3em}
+
+\block{REFERENCES}{
+  \footnotesize
+  [1] Y.\,J. Cho, G. Joshi, D. Dimitriadis, ``Local or Global: Selective Knowledge Assimilation for
+  Federated Learning with Limited Labels,'' \emph{ICCV}, 2023.\par
+  [2] H.\,B. McMahan \emph{et al.}, ``Communication-Efficient Learning of Deep Networks from
+  Decentralized Data,'' \emph{AISTATS}, 2017.\par
+  [3] K. Uludağ, Ç.\,E. Erdem, Ö. Korçak, ``Leveraging Unlabeled Data in Federated Learning:
+  A Review,'' \emph{IEEE Access}, 2025.\par
+  [4] J. Yang \emph{et al.}, ``MedMNIST v2,'' \emph{Scientific Data}, 2023.\par
+  [5] A. Krizhevsky, ``Learning Multiple Layers of Features from Tiny Images,'' 2009.\par
+  [6] Microsoft FLUTE, github.com/microsoft/msrflute.
 }
 
 % ===================================================== MIDDLE COLUMN
@@ -217,10 +228,13 @@
     \node[stepnum, anchor=east] at ([xshift=-3mm]s1.west) {1};
     \node[box=20.8cm, below=1.6cm of s1.south west, anchor=north west] (s2)
          {\textbf{Pick the more confident model} for each unlabeled image\\[3pt]
-          $s^*(\xi) = \arg\max\big\{h(s(W_t,\xi)),\, h(s(w_L,\xi))\big\}$, \quad $h$ = logit variance};
+          $s^*(\xi) = \arg\max\big\{h(s(W_t,\xi)),\, h(s(w_L,\xi))\big\}$, \quad $h$ = variance of softmax output\\[5pt]
+          \colorbox{soft}{\parbox{19.6cm}{\centering\textbf{Confidence threshold:} keep the pseudo-label only if its top probability $> \beta$ \;($\beta = 0.3$)}}};
     \node[stepnum, anchor=east] at ([xshift=-3mm]s2.west) {2};
     \node[box=20.8cm, below=1.3cm of s2] (s3)
-         {\textbf{Train on its pseudo-labels} + KL consistency with the other model};
+         {\textbf{Train on the kept pseudo-labels} (cross-entropy on a strongly augmented view)\\[5pt]
+          \colorbox{soft}{\parbox{19.6cm}{\centering\textbf{KL regularization} towards the local model, applied \textbf{only when both
+          models predict the same class}, weighted by their confidence ratio ($\lambda_{KL} = 0.05$)}}};
     \node[stepnum, anchor=east] at ([xshift=-3mm]s3.west) {3};
     \draw[arr] (s1.north |- srv.south) -- (s1.north);
     \draw[arr] (glob.north |- srv.south) -- (glob.north);
@@ -237,8 +251,8 @@
     \includegraphics[width=\linewidth]{figures/main_results.pdf}
   \end{center}
   \vspace{-0.3em}
-  {\small 5\,\% labeled data for OrganAMNIST / PathMNIST, 20\,\% for CIFAR-10. Mean $\pm$ std over 3 seeds.
-  FedAvg uses only the labeled data; dashed line: FedAvg with 100\,\% of the labels.}
+  {\small 5\,\% labeled (OrganAMNIST, PathMNIST), 20\,\% (CIFAR-10). Mean $\pm$ std, 3 seeds.
+  FedAvg uses only the labeled data.\par}
   \vspace{0.6em}
 
   \begin{center}
@@ -251,35 +265,32 @@
     \textbf{Method} & $\alpha=0.1$ & $\alpha=1$ & $\alpha=0.1$ & $\alpha=1$\\
     \midrule
     FedAvg (paper [1])   & 41.90 & 59.74 & 28.83 & 40.11\\
-    FedAvg (ours)        & 55.8 & 63.6 & 32.5 & 42.2\\
+    FedAvg (our impl.)   & 55.8 & 63.6 & 32.5 & 42.2\\
     \midrule
     FedLabel (paper [1]) & 69.43 & 79.76 & 46.05 & 48.89\\
     \rowcolor{soft}
-    FedLabel (ours)      & \textbf{69.3} & \textbf{79.5} & \textbf{40.0} & \textbf{44.7}\\
+    FedLabel (our impl.) & \textbf{69.3} & \textbf{79.6} & \textbf{40.0} & \textbf{44.7}\\
     \bottomrule
   \end{tabular}}
   \end{center}
   \begin{itemize}
-    \item \hl{OrganAMNIST: paper results reproduced} (69.3 vs.\ 69.43 and 79.5 vs.\ 79.76).
-    \item FedLabel beats FedAvg in \textbf{every} setting: +13.5 / +15.9 points on OrganAMNIST.
-    \item \hl{PathMNIST (new):} with only 5\,\% labels FedLabel reaches 80.0\,\%, above FedAvg trained
-          on \emph{all} labels (77.1\,\%).
-    \item CIFAR-10: clear gain over FedAvg (+7.5 at $\alpha=0.1$), but 4--6 points below the paper.
+    \item \hl{OrganAMNIST: paper results reproduced} (69.3 / 79.6 vs.\ 69.43 / 79.76).
+    \item FedLabel beats FedAvg in \textbf{every} setting (+13.5 / +16.0 on OrganAMNIST).
+    \item \hl{Extended evaluation on PathMNIST:} 5\,\% labels reach 80.0\,\%, above fully supervised FedAvg (77.1\,\%).
+    \item CIFAR-10: +7.5 over FedAvg ($\alpha=0.1$), but 4--6 points below the paper.
   \end{itemize}
 }
 
 
-\block{REFERENCES}{
-  \footnotesize
-  [1] Y.\,J. Cho, G. Joshi, D. Dimitriadis, ``Local or Global: Selective Knowledge Assimilation for
-  Federated Learning with Limited Labels,'' \emph{ICCV}, 2023.\par
-  [2] H.\,B. McMahan \emph{et al.}, ``Communication-Efficient Learning of Deep Networks from
-  Decentralized Data,'' \emph{AISTATS}, 2017.\par
-  [3] K. Uludağ, Ç.\,E. Erdem, Ö. Korçak, ``Leveraging Unlabeled Data in Federated Learning:
-  A Review,'' \emph{IEEE Access}, 2025.\par
-  [4] J. Yang \emph{et al.}, ``MedMNIST v2,'' \emph{Scientific Data}, 2023.\par
-  [5] A. Krizhevsky, ``Learning Multiple Layers of Features from Tiny Images,'' 2009.\par
-  [6] Microsoft FLUTE, github.com/microsoft/msrflute.
+
+\block{OUR CONTRIBUTIONS}{
+  \begin{enumerate}[leftmargin=1.6em, itemsep=0.5em, label={\color{accent}\textbf{\arabic*.}}]
+    \item \textbf{Framework development:} developed \hl{SSFL Studio}, a modular framework with a web-based GUI.
+    \item \textbf{Reproducibility:} reproduced the published FedLabel results on OrganAMNIST.
+    \item \textbf{Extended evaluation:} evaluated FedLabel on an additional medical dataset, PathMNIST.
+    \item \textbf{Ablation study \& key finding:} 32 runs on the key FedLabel components show that
+          \hl{local-only pseudo-labeling matches adaptive model selection} on OrganAMNIST.
+  \end{enumerate}
 }
 
 % ===================================================== RIGHT COLUMN
@@ -289,6 +300,8 @@
   \begin{center}
     \includegraphics[width=\linewidth]{figures/ablation_curves_en.pdf}
   \end{center}
+  \vspace{-0.5em}
+  {\small (c)--(f): $\alpha=1$, 1 seed; default setting in black. Curves: 50-round moving average.\par}
   \vspace{0.3em}
   \begin{center}
   \renewcommand{\arraystretch}{1.2}
@@ -307,30 +320,28 @@
     \bottomrule
   \end{tabular}}
   \end{center}
-  \begin{itemize}
-    \item \hl{Pseudo-labels from the global model alone fail}: $-14$ ($\alpha=1$) and $-20$ points
-          ($\alpha=0.1$). The local model is essential under non-IID data.
-    \item Adaptive selection performs on par with always using the local model in our setting.
-    \item Small effect of the KL term ($-1$ / $+2$); no clear effect of $\beta$, L2 or burn-in;
-          too few local steps ($\tau=5$) hurt.
+    \vspace{0.2em}
+  {\centering\textbf{\color{navy}Which model does FedLabel pick?}\par}
+  \begin{center}
+    \includegraphics[width=0.92\linewidth]{figures/selection.pdf}
+  \end{center}
+  \vspace{-0.5em}
+  {\small Share of unlabeled samples pseudo-labeled by the local model (mean $\pm$ std, 3 seeds):
+  about 70\,\% at $\alpha=0.1$ and 46\,\% at $\alpha=1$.\par}
+\begin{itemize}
+    \item \hl{Global model alone fails:} $-14$ ($\alpha=1$) / $-20$ ($\alpha=0.1$) points.
+    \item \hl{Local only $\approx$ adaptive selection} (80.2 vs.\ 79.6; 69.0 vs.\ 69.3).
+    \item KL, $\beta$, L2, burn-in: small effect; too few local steps ($\tau=5$) hurt.
   \end{itemize}
 }
 
-\block{OUR CONTRIBUTIONS}{
-  \begin{enumerate}[leftmargin=1.4em, itemsep=0.45em, label={\color{accent}\textbf{\arabic*.}}]
-    \item Modular SSFL framework with a \textbf{web GUI}.
-    \item \textbf{Reproduced} FedLabel on OrganAMNIST.
-    \item \textbf{New dataset:} PathMNIST.
-    \item \textbf{Ablation study} with 32 runs.
-  \end{enumerate}
-}
 
 \block{CONCLUSIONS}{
   \begin{itemize}
-    \item Using unlabeled data with FedLabel gives \textbf{+8 to +16 points over FedAvg} on medical
-          data and generalises to a \textbf{new dataset, PathMNIST}.
-    \item The ablation shows that \textbf{local knowledge is the key ingredient}: global-only
-          pseudo-labeling breaks down under strong heterogeneity.
+    \item Using unlabeled data with FedLabel gives \textbf{+7 to +16 points over FedAvg} (5\,\% labels) on
+          OrganAMNIST and PathMNIST.
+    \item \hl{Key finding: the local model alone is enough.} Local-only pseudo-labeling matches adaptive
+          selection, and FedLabel itself takes most pseudo-labels from the local model under strong non-IID data.
     \item \textbf{Future work:} other SSFL scenarios (labels only at the server or some clients),
           more realistic medical partitions, comparison with FedMatch / FedTriNet.
   \end{itemize}
@@ -338,4 +349,5 @@
 
 
 \end{columns}
+
 \end{document}

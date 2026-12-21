@@ -1,4 +1,4 @@
-This is pdfTeX, Version 3.141592653-2.6-1.40.25 (TeX Live 2023/Debian) (preloaded format=pdflatex 2026.12.19)  19 DEC 2026 14:46
+This is pdfTeX, Version 3.141592653-2.6-1.40.25 (TeX Live 2023/Debian) (preloaded format=pdflatex 2026.12.19)  21 DEC 2026 09:31
 entering extended mode
  restricted \write18 enabled.
  %&-line parsing enabled.
@@ -787,13 +787,83 @@ Package: enumitem 2019/06/20 v3.9 Customized lists
 \enit@count@id=\count312
 \enitdp@description=\count313
 )
+(/usr/share/texlive/texmf-dist/tex/latex/tools/multicol.sty
+Package: multicol 2023/03/30 v1.9f multicolumn formatting (FMi)
+\c@tracingmulticols=\count314
+\mult@box=\box100
+\multicol@leftmargin=\dimen369
+\c@unbalance=\count315
+\c@collectmore=\count316
+\doublecol@number=\count317
+\multicoltolerance=\count318
+\multicolpretolerance=\count319
+\full@width=\dimen370
+\page@free=\dimen371
+\premulticols=\dimen372
+\postmulticols=\dimen373
+\multicolsep=\skip62
+\multicolbaselineskip=\skip63
+\partial@page=\box101
+\last@line=\box102
+\mc@boxedresult=\box103
+\maxbalancingoverflow=\dimen374
+\mult@rightbox=\box104
+\mult@grightbox=\box105
+\mult@firstbox=\box106
+\mult@gfirstbox=\box107
+\@tempa=\box108
+\@tempa=\box109
+\@tempa=\box110
+\@tempa=\box111
+\@tempa=\box112
+\@tempa=\box113
+\@tempa=\box114
+\@tempa=\box115
+\@tempa=\box116
+\@tempa=\box117
+\@tempa=\box118
+\@tempa=\box119
+\@tempa=\box120
+\@tempa=\box121
+\@tempa=\box122
+\@tempa=\box123
+\@tempa=\box124
+\@tempa=\box125
+\@tempa=\box126
+\@tempa=\box127
+\@tempa=\box128
+\@tempa=\box129
+\@tempa=\box130
+\@tempa=\box131
+\@tempa=\box132
+\@tempa=\box133
+\@tempa=\box134
+\@tempa=\box135
+\@tempa=\box136
+\@tempa=\box137
+\@tempa=\box138
+\@tempa=\box139
+\@tempa=\box140
+\@tempa=\box141
+\@tempa=\box142
+\@tempa=\box143
+\c@minrows=\count320
+\c@columnbadness=\count321
+\c@finalcolumnbadness=\count322
+\last@try=\dimen375
+\multicolovershoot=\dimen376
+\multicolundershoot=\dimen377
+\mult@nat@firstbox=\box144
+\colbreak@box=\box145
+\mc@col@check@num=\count323
+)
 (/usr/share/texlive/texmf-dist/tex/generic/pgf/libraries/pgflibraryarrows.meta.
 code.tex
 File: pgflibraryarrows.meta.code.tex 2023-01-15 v3.1.10 (3.1.10)
-\pgfarrowinset=\dimen369
-\pgfarrowlength=\dimen370
-\pgfarrowwidth=\dimen371
-\pgfarrowlinewidth=\dimen372
+\pgfarrowinset=\dimen378
+\pgfarrowlength=\dimen379
+\pgfarrowwidth=\dimen380
+\pgfarrowlinewidth=\dimen381
 )
 (/usr/share/texlive/texmf-dist/tex/generic/pgf/frontendlayer/tikz/libraries/tik
 zlibrarypositioning.code.tex
@@ -810,12 +880,12 @@ LaTeX Font Info:    Font shape `T1/phv/m/n' will be
 
 (/usr/share/texlive/texmf-dist/tex/latex/l3backend/l3backend-pdftex.def
 File: l3backend-pdftex.def 2024-01-04 L3 backend support: PDF output (pdfTeX)
-\l__color_backend_stack_int=\count314
-\l__pdf_internal_box=\box100
+\l__color_backend_stack_int=\count324
+\l__pdf_internal_box=\box146
 )
 
 LaTeX Warning: Unused global option(s):
-    [margin=0mm,innermargin=14mm,blockverticalspace=14mm,colspace=12mm,subcolsp
+    [margin=0mm,innermargin=14mm,blockverticalspace=11mm,colspace=12mm,subcolsp
 ace=6mm].
 
 (./poster.aux)
@@ -838,16 +908,16 @@ LaTeX Font Info:    ... okay on input line 106.
 
 (/usr/share/texlive/texmf-dist/tex/context/base/mkii/supp-pdf.mkii
 [Loading MPS to PDF converter (version 2006.09.02).]
-\scratchcounter=\count315
-\scratchdimen=\dimen373
-\scratchbox=\box101
-\nofMPsegments=\count316
-\nofMParguments=\count317
+\scratchcounter=\count325
+\scratchdimen=\dimen382
+\scratchbox=\box147
+\nofMPsegments=\count326
+\nofMParguments=\count327
 \everyMPshowfont=\toks43
-\MPscratchCnt=\count318
-\MPscratchDim=\dimen374
-\MPnumerator=\count319
-\makeMPintoPDFobject=\count320
+\MPscratchCnt=\count328
+\MPscratchDim=\dimen383
+\MPnumerator=\count329
+\makeMPintoPDFobject=\count330
 \everyMPtoPDFconversion=\toks44
 ) (/usr/share/texlive/texmf-dist/tex/latex/epstopdf-pkg/epstopdf-base.sty
 Package: epstopdf-base 2020-01-24 v2.11 Base part for package epstopdf
@@ -912,9 +982,9 @@ LaTeX Font Info:    Trying to load font information for U+msb on input line 107
 File: umsb.fd 2013/01/14 v3.01 AMS symbols B
 )
 LaTeX Font Info:    Font shape `T1/phv/m/n' will be
-(Font)              scaled to size 68.39978pt on input line 107.
+(Font)              scaled to size 53.19983pt on input line 107.
 LaTeX Font Info:    Font shape `T1/phv/b/n' will be
-(Font)              scaled to size 68.39978pt on input line 107.
+(Font)              scaled to size 53.19983pt on input line 107.
 LaTeX Font Info:    Font shape `T1/phv/m/n' will be
 (Font)              scaled to size 34.03839pt on input line 107.
 LaTeX Font Info:    Font shape `T1/phv/b/n' will be
@@ -948,14 +1018,14 @@ Package pdftex.def Info: figures/datasets.png  used on input line 164.
 LaTeX Font Info:    Font shape `T1/phv/m/n' will be
 (Font)              scaled to size 19.70294pt on input line 164.
 
-Overfull \hbox (8.59024pt too wide) in paragraph at lines 190--190
+Overfull \hbox (8.59024pt too wide) in paragraph at lines 194--194
  []\T1/phv/m/n/24.88 averaging 
  []
 
 <figures/gui.png, id=33, 599.841pt x 293.898pt>
 File: figures/gui.png Graphic file (type png)
 <use figures/gui.png>
-Package pdftex.def Info: figures/gui.png  used on input line 190.
+Package pdftex.def Info: figures/gui.png  used on input line 194.
 (pdftex.def)             Requested size: 656.2431pt x 321.5443pt.
 
 
@@ -964,13 +1034,8 @@ pdfTeX warning: pdflatex (file ./figures/tech/python.pdf): PDF inclusion: found
 <figures/tech/python.pdf, id=34, 301.125pt x 301.125pt>
 File: figures/tech/python.pdf Graphic file (type pdf)
 <use figures/tech/python.pdf>
-Package pdftex.def Info: figures/tech/python.pdf  used on input line 198.
-(pdftex.def)             Requested size: 91.05038pt x 91.04872pt.
-
-Overfull \hbox (2.18143pt too wide) in paragraph at lines 198--198
- [][] 
- []
-
+Package pdftex.def Info: figures/tech/python.pdf  used on input line 194.
+(pdftex.def)             Requested size: 62.59483pt x 62.59596pt.
 
 
 pdfTeX warning: pdflatex (file ./figures/tech/pytorch.pdf): PDF inclusion: foun
@@ -978,15 +1043,10 @@ d PDF version <1.7>, but at most version <1.5> allowed
 <figures/tech/pytorch.pdf, id=35, 301.125pt x 301.125pt>
 File: figures/tech/pytorch.pdf Graphic file (type pdf)
 <use figures/tech/pytorch.pdf>
-Package pdftex.def Info: figures/tech/pytorch.pdf  used on input line 198.
-(pdftex.def)             Requested size: 91.05038pt x 91.04872pt.
+Package pdftex.def Info: figures/tech/pytorch.pdf  used on input line 194.
+(pdftex.def)             Requested size: 62.59483pt x 62.59596pt.
 
-Overfull \hbox (2.18143pt too wide) in paragraph at lines 198--198
- [][] 
- []
-
-
-Overfull \hbox (3.09793pt too wide) in paragraph at lines 198--198
+Overfull \hbox (3.09793pt too wide) in paragraph at lines 194--194
  []\T1/phv/b/n/24.88 PyTorch[] 
  []
 
@@ -997,13 +1057,8 @@ pdfTeX warning: pdflatex (file ./figures/tech/gradio.pdf): PDF inclusion: found
 <figures/tech/gradio.pdf, id=36, 301.125pt x 301.125pt>
 File: figures/tech/gradio.pdf Graphic file (type pdf)
 <use figures/tech/gradio.pdf>
-Package pdftex.def Info: figures/tech/gradio.pdf  used on input line 198.
-(pdftex.def)             Requested size: 91.05038pt x 91.04872pt.
-
-Overfull \hbox (2.18143pt too wide) in paragraph at lines 198--198
- [][] 
- []
-
+Package pdftex.def Info: figures/tech/gradio.pdf  used on input line 194.
+(pdftex.def)             Requested size: 62.59483pt x 62.59596pt.
 
 
 pdfTeX warning: pdflatex (file ./figures/tech/googlecolab.pdf): PDF inclusion: 
@@ -1011,13 +1066,8 @@ found PDF version <1.7>, but at most version <1.5> allowed
 <figures/tech/googlecolab.pdf, id=37, 301.125pt x 301.125pt>
 File: figures/tech/googlecolab.pdf Graphic file (type pdf)
 <use figures/tech/googlecolab.pdf>
-Package pdftex.def Info: figures/tech/googlecolab.pdf  used on input line 198.
-(pdftex.def)             Requested size: 91.05038pt x 91.04872pt.
-
-Overfull \hbox (2.18143pt too wide) in paragraph at lines 198--198
- [][] 
- []
-
+Package pdftex.def Info: figures/tech/googlecolab.pdf  used on input line 194.
+(pdftex.def)             Requested size: 62.59483pt x 62.59596pt.
 
 
 pdfTeX warning: pdflatex (file ./figures/tech/github.pdf): PDF inclusion: found
@@ -1025,13 +1075,8 @@ pdfTeX warning: pdflatex (file ./figures/tech/github.pdf): PDF inclusion: found
 <figures/tech/github.pdf, id=38, 301.125pt x 301.125pt>
 File: figures/tech/github.pdf Graphic file (type pdf)
 <use figures/tech/github.pdf>
-Package pdftex.def Info: figures/tech/github.pdf  used on input line 198.
-(pdftex.def)             Requested size: 91.05038pt x 91.04872pt.
-
-Overfull \hbox (2.18143pt too wide) in paragraph at lines 198--198
- [][] 
- []
-
+Package pdftex.def Info: figures/tech/github.pdf  used on input line 194.
+(pdftex.def)             Requested size: 62.59483pt x 62.59596pt.
 
 
 pdfTeX warning: pdflatex (file ./figures/tech/latex.pdf): PDF inclusion: found 
@@ -1039,15 +1084,10 @@ PDF version <1.7>, but at most version <1.5> allowed
 <figures/tech/latex.pdf, id=39, 301.125pt x 301.125pt>
 File: figures/tech/latex.pdf Graphic file (type pdf)
 <use figures/tech/latex.pdf>
-Package pdftex.def Info: figures/tech/latex.pdf  used on input line 198.
-(pdftex.def)             Requested size: 91.05038pt x 91.04872pt.
-
-Overfull \hbox (2.18143pt too wide) in paragraph at lines 198--198
- [][] 
- []
-
+Package pdftex.def Info: figures/tech/latex.pdf  used on input line 194.
+(pdftex.def)             Requested size: 62.59483pt x 62.59596pt.
 LaTeX Font Info:    Font shape `T1/phv/b/n' will be
-(Font)              scaled to size 19.70294pt on input line 198.
+(Font)              scaled to size 19.70294pt on input line 194.
 
 
 pdfTeX warning: pdflatex (file ./figures/tech/claude.pdf): PDF inclusion: found
@@ -1055,34 +1095,36 @@ pdfTeX warning: pdflatex (file ./figures/tech/claude.pdf): PDF inclusion: found
 <figures/tech/claude.pdf, id=40, 180.675pt x 180.675pt>
 File: figures/tech/claude.pdf Graphic file (type pdf)
 <use figures/tech/claude.pdf>
-Package pdftex.def Info: figures/tech/claude.pdf  used on input line 198.
-(pdftex.def)             Requested size: 91.04854pt x 91.04872pt.
-
-Overfull \hbox (2.17958pt too wide) in paragraph at lines 198--198
- [][] 
- []
-
-<figures/main_results.pdf, id=41, 794.97pt x 664.88402pt>
+Package pdftex.def Info: figures/tech/claude.pdf  used on input line 194.
+(pdftex.def)             Requested size: 62.59483pt x 62.59596pt.
+LaTeX Font Info:    Font shape `T1/phv/m/n' will be
+(Font)              scaled to size 16.41594pt on input line 209.
+LaTeX Font Info:    Font shape `T1/phv/m/it' in size <17.28> not available
+(Font)              Font shape `T1/phv/m/sl' tried instead on input line 209.
+LaTeX Font Info:    Font shape `T1/phv/m/sl' will be
+(Font)              scaled to size 16.41594pt on input line 209.
+<figures/main_results.pdf, id=41, 794.97pt x 592.61403pt>
 File: figures/main_results.pdf Graphic file (type pdf)
 <use figures/main_results.pdf>
-Package pdftex.def Info: figures/main_results.pdf  used on input line 269.
-(pdftex.def)             Requested size: 707.0424pt x 591.3594pt.
-LaTeX Font Info:    Font shape `T1/phv/m/it' in size <29.86> not available
-(Font)              Font shape `T1/phv/m/sl' tried instead on input line 269.
-LaTeX Font Info:    Font shape `T1/phv/m/sl' will be
-(Font)              scaled to size 28.3669pt on input line 269.
-LaTeX Font Info:    Font shape `T1/phv/m/n' will be
-(Font)              scaled to size 16.41594pt on input line 283.
-LaTeX Font Info:    Font shape `T1/phv/m/it' in size <17.28> not available
-(Font)              Font shape `T1/phv/m/sl' tried instead on input line 283.
-LaTeX Font Info:    Font shape `T1/phv/m/sl' will be
-(Font)              scaled to size 16.41594pt on input line 283.
-<figures/ablation_curves_en.pdf, id=42, 758.835pt x 910.602pt>
+Package pdftex.def Info: figures/main_results.pdf  used on input line 282.
+(pdftex.def)             Requested size: 707.0424pt x 527.0812pt.
+
+Underfull \hbox (badness 1264) in paragraph at lines 282--282
+[]\T1/phv/b/n/29.86 Extended eval-u-a-tion on PathM-NIST:[] \T1/phv/m/n/29.86 5
+% la-bels
+ []
+
+<figures/ablation_curves_en.pdf, id=42, 758.835pt x 1084.05pt>
 File: figures/ablation_curves_en.pdf Graphic file (type pdf)
 <use figures/ablation_curves_en.pdf>
-Package pdftex.def Info: figures/ablation_curves_en.pdf  used on input line 317
+Package pdftex.def Info: figures/ablation_curves_en.pdf  used on input line 336
 .
-(pdftex.def)             Requested size: 683.58179pt x 820.31233pt.
+(pdftex.def)             Requested size: 683.58179pt x 976.56232pt.
+<figures/selection.pdf, id=43, 758.835pt x 332.44202pt>
+File: figures/selection.pdf Graphic file (type pdf)
+<use figures/selection.pdf>
+Package pdftex.def Info: figures/selection.pdf  used on input line 336.
+(pdftex.def)             Requested size: 628.89398pt x 275.52098pt.
 [1
 
 {/var/lib/texmf/fonts/map/pdftex/updmap/pdftex.map}{/usr/share/texlive/texmf-di
@@ -1112,19 +1154,19 @@ le pdfs with page group included in a single page
 
 pdfTeX warning: pdflatex (file ./figures/tech/claude.pdf): PDF inclusion: multi
 ple pdfs with page group included in a single page
-> <./figures/main_results.pdf> <./figures/ablation_curves_en.pdf>]
-(./poster.aux)
+> <./figures/main_results.pdf> <./figures/ablation_curves_en.pdf> <./figures/se
+lection.pdf>] (./poster.aux)
  ***********
 LaTeX2e <2023-11-01> patch level 1
 L3 programming layer <2024-01-22>
  ***********
  ) 
 Here is how much of TeX's memory you used:
- 20187 strings out of 476106
- 433876 string characters out of 5793932
- 2033975 words of memory out of 5000000
- 41781 multiletter control sequences out of 15000+600000
- 615810 words of font info for 128 fonts, out of 8000000 for 9000
+ 20329 strings out of 476106
+ 436315 string characters out of 5793932
+ 2034975 words of memory out of 5000000
+ 41921 multiletter control sequences out of 15000+600000
+ 612794 words of font info for 126 fonts, out of 8000000 for 9000
  59 hyphenation exceptions out of 8191
  117i,14n,121p,464b,1560s stack positions out of 10000i,1000n,20000p,200000b,200000s
 </usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmex10.pfb></us
@@ -1134,10 +1176,10 @@ ve/texmf-dist/fonts/type1/public/amsfonts/cm/cmsy10.pfb></usr/share/texlive/tex
 mf-dist/fonts/type1/urw/helvetic/uhvb8a.pfb></usr/share/texlive/texmf-dist/font
 s/type1/urw/helvetic/uhvr8a.pfb></usr/share/texlive/texmf-dist/fonts/type1/urw/
 helvetic/uhvro8a.pfb>
-Output written on poster.pdf (1 page, 4867232 bytes).
+Output written on poster.pdf (1 page, 4927266 bytes).
 PDF statistics:
- 236 PDF objects out of 1000 (max. 8388607)
- 68 compressed objects within 1 object stream
+ 264 PDF objects out of 1000 (max. 8388607)
+ 85 compressed objects within 1 object stream
  0 named destinations out of 1000 (max. 500000)
- 174 words of extra memory for PDF output out of 10000 (max. 10000000)
+ 179 words of extra memory for PDF output out of 10000 (max. 10000000)
 
