@@ -66,7 +66,7 @@
 
 \setlist[itemize]{leftmargin=1.2em, itemsep=0.5em, topsep=0.4em, label={\color{accent}$\bullet$}}
 \newcommand{\tech}[2]{\begin{minipage}[t]{0.13\linewidth}\centering
-  \includegraphics[height=2.2cm]{figures/tech/#1.pdf}\\[0.35em]{\normalsize\bfseries\color{ink}#2}\end{minipage}}
+  \includegraphics[height=1.9cm]{figures/tech/#1.pdf}\\[0.25em]{\small\bfseries\color{ink}#2}\end{minipage}}
 \newcommand{\hl}[1]{{\color{accent}\textbf{#1}}}
 \newcommand{\sectitle}[1]{\vspace{0.4em}{\large\color{navy}\textbf{#1}}\par\vspace{0.2em}}
 
@@ -163,7 +163,7 @@
   {\normalsize Dirichlet non-IID split ($\alpha = 0.1$ strong, $\alpha = 1$ mild) $\cdot$ 800 rounds $\cdot$ 3 seeds $\cdot$ FLUTE settings [6].\par}
 }
 
-\block{OUR FRAMEWORK \& TECHNOLOGIES USED}{
+\block{OUR FRAMEWORK: SSFL Studio}{
   \begin{center}
   \begin{tikzpicture}[font=\normalsize, >={Stealth[length=4mm]},
       fb/.style={draw=navy, line width=1.2pt, rounded corners=6pt, fill=soft, align=center,
@@ -187,13 +187,14 @@
   \vspace{-0.4em}
   {\small Web GUI (Gradio): pick a scenario and algorithms, launch or queue runs on Colab GPUs,
   follow live accuracy and compare results. Strategies, datasets and models are plug-in modules.\par}
-  \vspace{0.6em}
-  {\color{navy}\bfseries Built with:}\par\vspace{0.3em}
-  \noindent\tech{python}{Python}\hfill\tech{pytorch}{PyTorch}\hfill\tech{gradio}{Gradio}\hfill
-  \tech{googlecolab}{Colab}\hfill\tech{github}{GitHub}\hfill\tech{latex}{\LaTeX}\hfill\tech{claude}{Claude}
 }
 
 
+
+\block{TECHNOLOGIES USED}{
+  \noindent\tech{python}{Python}\hfill\tech{pytorch}{PyTorch}\hfill\tech{gradio}{Gradio}\hfill
+  \tech{googlecolab}{Colab}\hfill\tech{github}{GitHub}\hfill\tech{latex}{\LaTeX}\hfill\tech{claude}{Claude}
+}
 
 \block{REFERENCES}{
   \footnotesize
