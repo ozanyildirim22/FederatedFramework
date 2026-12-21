@@ -182,11 +182,10 @@
   \end{center}
   \vspace{0.2em}
   \begin{center}
-    {\setlength{\fboxsep}{0pt}\setlength{\fboxrule}{0.5pt}\fcolorbox{black!10}{white}{\includegraphics[width=0.96\linewidth]{figures/gui.png}}}
+    {\setlength{\fboxsep}{0pt}\setlength{\fboxrule}{0.5pt}\fcolorbox{black!10}{white}{\includegraphics[width=0.92\linewidth]{figures/gui.png}}}
   \end{center}
   \vspace{0.3em}
-  {\small Web GUI (Gradio): pick a scenario and algorithms, launch or queue runs on Colab GPUs,
-  follow live accuracy and compare results. Strategies, datasets and models are plug-in modules.\par}
+  {\small Web GUI (Gradio): pick a scenario and algorithms, launch or queue runs on Colab GPUs and compare results.\par}
 }
 
 
@@ -340,11 +339,10 @@
 \block{CONCLUSIONS}{
   \begin{itemize}
     \item Using unlabeled data with FedLabel gives \textbf{+7 to +16 points over FedAvg} (5\,\% labels) on
-          OrganAMNIST and PathMNIST.
+          OrganAMNIST and PathMNIST. On CIFAR-10 it also beats FedAvg, but stays 4--6 points below the paper.
     \item \hl{Key finding: the local model alone is enough.} Local-only pseudo-labeling matches adaptive
           selection, and FedLabel itself takes most pseudo-labels from the local model under strong non-IID data.
-    \item \textbf{Future work:} other SSFL scenarios (labels only at the server or some clients),
-          more realistic medical partitions, comparison with FedMatch / FedTriNet.
+    \item \textbf{Future work:} other SSFL scenarios (labels at the server), comparison with FedMatch / FedTriNet.
   \end{itemize}
 }
 
