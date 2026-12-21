@@ -275,7 +275,7 @@
   \end{center}
   \begin{itemize}
     \item \hl{OrganAMNIST: paper results reproduced} (69.3 / 79.6 vs.\ 69.43 / 79.76).
-    \item FedLabel beats FedAvg in \textbf{every} setting (+13.5 / +16.0 on OrganAMNIST).
+    \item FedLabel outperforms FedAvg in \textbf{every} setting (+13.5 / +16.0 on OrganAMNIST).
     \item \hl{Extended evaluation on PathMNIST:} 5\,\% labels reach 80.0\,\%, above fully supervised FedAvg (77.1\,\%).
     \item CIFAR-10: +7.5 over FedAvg ($\alpha=0.1$), but 4--6 points below the paper.
   \end{itemize}
@@ -339,7 +339,7 @@
 \block{CONCLUSIONS}{
   \begin{itemize}
     \item Using unlabeled data with FedLabel gives \textbf{+7 to +16 points over FedAvg} (5\,\% labels) on
-          OrganAMNIST and PathMNIST. On CIFAR-10 it also beats FedAvg, but stays 4--6 points below the paper.
+          OrganAMNIST and PathMNIST. On CIFAR-10 it also improves over FedAvg, but remains 4--6 points below the paper.
     \item \hl{Key finding: the local model alone is enough.} Local-only pseudo-labeling matches adaptive
           selection, and FedLabel itself takes most pseudo-labels from the local model under strong non-IID data.
     \item \textbf{Future work:} other SSFL scenarios (labels at the server), comparison with FedMatch / FedTriNet.
