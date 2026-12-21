@@ -228,13 +228,13 @@
     \node[stepnum, anchor=east] at ([xshift=-3mm]s1.west) {1};
     \node[box=20.8cm, below=1.6cm of s1.south west, anchor=north west] (s2)
          {\textbf{Pick the more confident model} for each unlabeled image\\[3pt]
-          $s^*(\xi) = \arg\max\big\{h(s(W_t,\xi)),\, h(s(w_L,\xi))\big\}$\\ $h$ = softmax variance, as in FLUTE [6]\\[5pt]
+          $s^*(\xi) = \arg\max\big\{h(s(W_t,\xi)),\, h(s(w_L,\xi))\big\}$, \quad $h$ = variance of softmax output\\[5pt]
           \colorbox{soft}{\parbox{19.6cm}{\centering\textbf{Confidence threshold:} keep the pseudo-label only if its top probability $> \beta$ \;($\beta = 0.3$)}}};
     \node[stepnum, anchor=east] at ([xshift=-3mm]s2.west) {2};
     \node[box=20.8cm, below=1.3cm of s2] (s3)
          {\textbf{Train on the kept pseudo-labels} (cross-entropy on a strongly augmented view)\\[5pt]
-          \colorbox{soft}{\parbox{19.6cm}{\centering\textbf{KL regularization} ($\lambda_{KL} = 0.05$) \textbf{only when both models predict the same class}.
-          Target: local model as in FLUTE [6] (paper [1]: the non-selected model)}}};
+          \colorbox{soft}{\parbox{19.6cm}{\centering\textbf{KL regularization} towards the local model, applied \textbf{only when both
+          models predict the same class}, weighted by their confidence ratio ($\lambda_{KL} = 0.05$)}}};
     \node[stepnum, anchor=east] at ([xshift=-3mm]s3.west) {3};
     \draw[arr] (s1.north |- srv.south) -- (s1.north);
     \draw[arr] (glob.north |- srv.south) -- (glob.north);
