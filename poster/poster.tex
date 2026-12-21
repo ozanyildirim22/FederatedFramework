@@ -182,10 +182,11 @@
   \end{center}
   \vspace{0.2em}
   \begin{center}
-    \setlength{\fboxsep}{0pt}\fcolorbox{navy!40}{white}{\includegraphics[width=\dimexpr\linewidth-2\fboxrule\relax]{figures/gui.png}}
+    \fcolorbox{navy!40}{white}{\includegraphics[width=0.96\linewidth]{figures/gui.png}}
   \end{center}
   \vspace{-0.4em}
-  {\footnotesize Web GUI: configure, launch and compare runs on Colab GPUs.\par}
+  {\small Web GUI (Gradio): pick a scenario and algorithms, launch or queue runs on Colab GPUs,
+  follow live accuracy and compare results. Strategies, datasets and models are plug-in modules.\par}
 }
 
 
@@ -286,10 +287,11 @@
 \block{OUR CONTRIBUTIONS}{
   \begin{enumerate}[leftmargin=1.6em, itemsep=0.5em, label={\color{accent}\textbf{\arabic*.}}]
     \item \textbf{Framework development:} developed \hl{SSFL Studio}, a modular framework with a web-based GUI.
-    \item \textbf{Reproducibility:} reproduced the published FedLabel results on OrganAMNIST.
+    \item \textbf{Reproducibility:} reproduced published FedLabel results on OrganAMNIST.
     \item \textbf{Extended evaluation:} evaluated FedLabel on an additional medical dataset, PathMNIST.
-    \item \textbf{Ablation study \& key finding:} 32 runs on the key FedLabel components show that
-          \hl{local-only pseudo-labeling matches adaptive model selection} on OrganAMNIST.
+    \item \textbf{Ablation study:} investigated the impact of key FedLabel components through 32 experimental runs.
+    \item \textbf{Key finding:} \hl{local-only pseudo-labeling achieves accuracy comparable to adaptive model
+          selection} on OrganAMNIST.
   \end{enumerate}
 }
 
