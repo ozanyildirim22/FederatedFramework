@@ -1314,8 +1314,7 @@ def render_hero() -> str:
              f'<span class="chip">torch {html.escape(info["torch"])}</span>',
              f'<span class="chip">{len(STRATEGIES.names())} algorithms</span>',
              f'<span class="chip">{len(DATASETS.names())} datasets</span>',
-             f'<span class="chip" title="git branch and commit of the running code">'
-             f'{html.escape(code_branch())} · build {html.escape(code_version())}</span>']
+             f'<span class="chip" title="commit of the running code">build {html.escape(code_version())}</span>']
     logo = """<svg viewBox="0 0 32 32" class="logo" aria-hidden="true">
       <g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity=".45">
         <line x1="16" y1="16" x2="6" y2="7"/><line x1="16" y1="16" x2="26" y2="7"/>
