@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 src = sys.argv[1]
 out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "figures")
 plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 20, "pdf.fonttype": 42})
-INK, LOC, GLO = "#191919", "#257de0", "#f47230"
+INK, LOC, GLO = "#191919", "#a9c9f2", "#f9c9a8"
 fig, axs = plt.subplots(1, 2, figsize=(10.5, 4.8), sharey=True)
 for ax, a, title in [(axs[0], "a0p1", "α = 0.1 (strong non-IID)"), (axs[1], "a1", "α = 1 (mild non-IID)")]:
     runs = []
@@ -24,10 +24,10 @@ for ax, a, title in [(axs[0], "a0p1", "α = 0.1 (strong non-IID)"), (axs[1], "a1
     x = loc.index
     ax.fill_between(x, 0, loc, color=LOC, lw=0)
     ax.fill_between(x, loc, 100, color=GLO, lw=0)
-    ax.axhline(50, color="white", lw=1.5, ls=(0, (3, 2)))
+    ax.axhline(50, color="#1F3A68", lw=1.5, ls=(0, (3, 2)))
     tail = loc[x > x.max() - 100].mean()
-    ax.text(600, tail / 2, f"Local\n{tail:.0f} %", ha="center", va="center", color="white", fontsize=19, fontweight="bold")
-    ax.text(600, (tail + 100) / 2, f"Global\n{100 - tail:.0f} %", ha="center", va="center", color="white", fontsize=19, fontweight="bold")
+    ax.text(600, tail / 2, f"Local\n{tail:.0f} %", ha="center", va="center", color="#1F3A68", fontsize=19, fontweight="bold")
+    ax.text(600, (tail + 100) / 2, f"Global\n{100 - tail:.0f} %", ha="center", va="center", color="#1F3A68", fontsize=19, fontweight="bold")
     ax.set_title(title, fontsize=19, color=INK, pad=8)
     ax.set_xlim(x.min(), 800); ax.set_ylim(0, 100)
     ax.set_xticks([200, 400, 600, 800])
