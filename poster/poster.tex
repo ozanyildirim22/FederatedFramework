@@ -327,8 +327,7 @@
     \includegraphics[width=0.92\linewidth]{figures/selection.pdf}
   \end{center}
   \vspace{-0.5em}
-  {\small Share of unlabeled samples pseudo-labeled by the local model (mean $\pm$ std, 3 seeds):
-  about 70\,\% at $\alpha=0.1$ and 46\,\% at $\alpha=1$.\par}
+  {\small Share of pseudo-labels taken from the \textcolor{accent}{\textbf{local}} and the \textcolor{orange}{\textbf{global}} model during training (mean of 3 seeds; \% = last 100 rounds).\par}
 \begin{itemize}
     \item \hl{Global model alone fails:} $-14$ ($\alpha=1$) / $-20$ ($\alpha=0.1$) points.
     \item \hl{Local only $\approx$ adaptive selection} (80.2 vs.\ 79.6; 69.0 vs.\ 69.3).
