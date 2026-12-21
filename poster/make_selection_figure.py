@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 src = sys.argv[1]
 out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "figures")
 plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 20, "pdf.fonttype": 42})
-INK, LOC, GLO = "#191919", "#a9c9f2", "#f9c9a8"
+INK, LOC, GLO = "#191919", "#7fb0e8", "#fad0a6"
 fig, axs = plt.subplots(1, 2, figsize=(10.5, 4.8), sharey=True)
 for ax, a, title in [(axs[0], "a0p1", "α = 0.1 (strong non-IID)"), (axs[1], "a1", "α = 1 (mild non-IID)")]:
     runs = []
@@ -24,7 +24,8 @@ for ax, a, title in [(axs[0], "a0p1", "α = 0.1 (strong non-IID)"), (axs[1], "a1
     x = loc.index
     ax.fill_between(x, 0, loc, color=LOC, lw=0)
     ax.fill_between(x, loc, 100, color=GLO, lw=0)
-    ax.axhline(50, color="#1F3A68", lw=1.5, ls=(0, (3, 2)))
+    ax.plot(x, loc, color="#1F3A68", lw=1.6)
+    ax.axhline(50, color="#555555", lw=1.4, ls=(0, (3, 2)))
     tail = loc[x > x.max() - 100].mean()
     ax.text(600, tail / 2, f"Local\n{tail:.0f} %", ha="center", va="center", color="#1F3A68", fontsize=19, fontweight="bold")
     ax.text(600, (tail + 100) / 2, f"Global\n{100 - tail:.0f} %", ha="center", va="center", color="#1F3A68", fontsize=19, fontweight="bold")
