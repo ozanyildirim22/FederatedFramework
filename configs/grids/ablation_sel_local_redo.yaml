@@ -1,0 +1,25 @@
+# Always-local pseudo-labeling at alpha 0.1, seeds 31 and 32 (OrganAMNIST, 5 % labels).
+# Repeats organamnist_fedlabel_flute_l0p05_a0p1_abl_sel_local_s31 / _s32: those two ran on commit cd8ee1b,
+# which does not have strategy.params.selection yet, so they trained with adaptive selection.
+# Needs commit 92ca7e9 or later. Check: train_local_selected must be 1.0 from round 51 on.
+# The tag is new because the grid skips a finished run with the same name.
+#   python -m ssfl --grid configs/grids/ablation_sel_local_redo.yaml --dry-run
+
+common:
+  output_dir: /content/drive/MyDrive/ssfl/runs_ablation
+  data.root: /content/drive/MyDrive/ssfl/data
+
+algorithms:
+  fedlabel_flute:
+    beta: 0.3
+    lambda_kl: 0.05
+    lambda_u: 1.0
+    l2_lambda: 10.0
+    sup_steps: 30
+    unsup_steps: 10
+    burn_in: 50
+    accumulate_grad: true
+    selection: local
+
+experiments:
+  - {config: configs/organamnist_fedlabel_flute.yaml, alpha: [0.1], tag: abl_sel_local_redo, seeds: [31, 32]}
